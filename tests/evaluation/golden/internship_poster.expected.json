@@ -1,0 +1,16 @@
+{
+  "description": "Opportunity notice with a deadline",
+  "inputs": [
+    "internship_poster.png"
+  ],
+  "records": [
+    {
+      "title": "Internship",
+      "record_type": [
+        "opportunity",
+        "deadline"
+      ],
+      "due_date_expected": "2027-01-10"
+    }
+  ]
+}

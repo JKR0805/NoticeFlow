@@ -1,0 +1,51 @@
+{
+  "description": "Multi-branch exam timetable, 4 rows (same content as image, text PDF and scanned PDF)",
+  "inputs": [
+    "timetable_multibranch.png",
+    "timetable_multibranch_text.pdf",
+    "timetable_multibranch_scanned.pdf",
+    "timetable_multibranch_noisy.jpg"
+  ],
+  "records": [
+    {
+      "record_type": "exam",
+      "title": "Database Management Systems",
+      "applies_to": {
+        "branch": "CSE",
+        "semester": 5
+      },
+      "raw_date_text": "12/12/2026 9:30 AM - 12:30 PM",
+      "start_date_expected": "2026-12-12"
+    },
+    {
+      "record_type": "exam",
+      "title": "Operating Systems",
+      "applies_to": {
+        "branch": "CSE",
+        "semester": 5
+      },
+      "raw_date_text": "14/12/2026 9:30 AM - 12:30 PM",
+      "start_date_expected": "2026-12-14"
+    },
+    {
+      "record_type": "exam",
+      "title": "Digital Electronics",
+      "applies_to": {
+        "branch": "ECE",
+        "semester": 5
+      },
+      "raw_date_text": "14/12/2026 2:00 PM - 5:00 PM",
+      "start_date_expected": "2026-12-14"
+    },
+    {
+      "record_type": "exam",
+      "title": "Computer Networks",
+      "applies_to": {
+        "branch": "CSE",
+        "semester": 5
+      },
+      "raw_date_text": "16/12/2026 9:30 AM - 12:30 PM",
+      "start_date_expected": "2026-12-16"
+    }
+  ]
+}

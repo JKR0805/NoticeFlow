@@ -1,0 +1,19 @@
+{
+  "description": "Irrelevant content: no academic records may be produced (an announcement is tolerated)",
+  "inputs": [
+    "irrelevant_canteen.png"
+  ],
+  "records": [],
+  "ignore_record_types": [
+    "announcement"
+  ],
+  "forbidden_record_types": [
+    "exam",
+    "assignment",
+    "deadline",
+    "task",
+    "class",
+    "course",
+    "opportunity"
+  ]
+}

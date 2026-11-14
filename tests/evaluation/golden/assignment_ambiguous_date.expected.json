@@ -1,0 +1,20 @@
+{
+  "description": "04/05/2027 is 4 May (DD/MM) but could be read as 5 April: must warn",
+  "inputs": [
+    "assignment_ambiguous_date.pdf"
+  ],
+  "records": [
+    {
+      "title": "Operating Systems",
+      "record_type": [
+        "assignment",
+        "task",
+        "deadline"
+      ],
+      "due_date_expected": "2027-05-04",
+      "warning_codes": [
+        "ambiguous_day_month"
+      ]
+    }
+  ]
+}

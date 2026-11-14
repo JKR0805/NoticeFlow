@@ -1,0 +1,36 @@
+{
+  "description": "Date cell merged over two rows: both rows must inherit the merged date",
+  "inputs": [
+    "timetable_merged_cells.png"
+  ],
+  "records": [
+    {
+      "title": "Database Management Systems",
+      "applies_to": {
+        "branch": "CSE"
+      },
+      "start_date_expected": "2026-12-12"
+    },
+    {
+      "title": "Signals and Systems",
+      "applies_to": {
+        "branch": "ECE"
+      },
+      "start_date_expected": "2026-12-12"
+    },
+    {
+      "title": "Operating Systems",
+      "applies_to": {
+        "branch": "CSE"
+      },
+      "start_date_expected": "2026-12-15"
+    },
+    {
+      "title": "Analog Circuits",
+      "applies_to": {
+        "branch": "ECE"
+      },
+      "start_date_expected": "2026-12-15"
+    }
+  ]
+}

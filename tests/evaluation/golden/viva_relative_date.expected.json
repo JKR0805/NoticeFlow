@@ -1,0 +1,20 @@
+{
+  "description": "Relative date: 'tomorrow' resolves against the received time (2026-11-20 in the harness) and must warn",
+  "inputs": [
+    "viva_relative_date.png"
+  ],
+  "records": [
+    {
+      "title": "Computer Networks",
+      "record_type": [
+        "exam",
+        "class",
+        "task"
+      ],
+      "start_date_expected": "2026-11-21",
+      "warning_codes": [
+        "relative_date_anchor"
+      ]
+    }
+  ]
+}

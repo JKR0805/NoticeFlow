@@ -1,0 +1,25 @@
+{
+  "description": "Course email with an exam date and a separate registration deadline (textual dates)",
+  "inputs": [
+    "course_exam_email.pdf"
+  ],
+  "records": [
+    {
+      "title": "Machine Learning",
+      "record_type": [
+        "exam",
+        "course"
+      ],
+      "start_date_expected": "2027-01-24"
+    },
+    {
+      "title": "Registration",
+      "record_type": [
+        "deadline",
+        "task",
+        "course"
+      ],
+      "due_date_expected": "2026-12-15"
+    }
+  ]
+}

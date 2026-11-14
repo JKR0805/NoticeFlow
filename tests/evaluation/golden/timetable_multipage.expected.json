@@ -1,0 +1,50 @@
+{
+  "description": "Two-page timetable: rows continue on the second page",
+  "inputs": [
+    "timetable_multipage.pdf"
+  ],
+  "records": [
+    {
+      "title": "Database Management Systems",
+      "applies_to": {
+        "branch": "CSE"
+      },
+      "start_date_expected": "2026-12-12"
+    },
+    {
+      "title": "Signals and Systems",
+      "applies_to": {
+        "branch": "ECE"
+      },
+      "start_date_expected": "2026-12-12"
+    },
+    {
+      "title": "Operating Systems",
+      "applies_to": {
+        "branch": "CSE"
+      },
+      "start_date_expected": "2026-12-14"
+    },
+    {
+      "title": "Analog Circuits",
+      "applies_to": {
+        "branch": "ECE"
+      },
+      "start_date_expected": "2026-12-14"
+    },
+    {
+      "title": "Computer Networks",
+      "applies_to": {
+        "branch": "CSE"
+      },
+      "start_date_expected": "2026-12-16"
+    },
+    {
+      "title": "Digital Signal Processing",
+      "applies_to": {
+        "branch": "ECE"
+      },
+      "start_date_expected": "2026-12-16"
+    }
+  ]
+}
