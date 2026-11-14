@@ -1,0 +1,81 @@
+# NoticeFlow
+
+A private, single-user app that turns academic notices (exam timetables, assignment sheets, course emails,
+internship posters) into records you review, and then, only with your approval, into Google Calendar events.
+
+```
+upload ─► extraction (local OCR + Cloudflare Workers AI) ─► draft records ─► you review / edit / approve
+                                                                           └─► you approve again ─► Google Calendar
+```
+
+Nothing reaches your calendar automatically: extraction only creates drafts, and approving a record and adding
+it to the calendar are separate decisions.
+
+## What works
+
+- **Upload** PDFs and images (PNG/JPEG/WEBP). Files are identified by content, deduplicated and stored privately.
+- **Extraction:** page rendering, deskew, local OCR (RapidOCR), a vision model on Cloudflare Workers AI, then
+  deterministic post-processing. Dates are resolved by code, not the model (DD/MM by default, with warnings for
+  ambiguous, relative or missing dates). Every record must be grounded in the source text, and its evidence quotes
+  are shown next to the original.
+- **Review:** side-by-side original and editable records, bulk approve/reject, pre-selection of the rows that
+  match your branch/section/semester, full edit history.
+- **Google Calendar:** a dedicated "NoticeFlow" calendar (`calendar.app.created` scope, so it cannot see your
+  other calendars), idempotent event creation, conflict detection when an event was edited in Google.
+- **WhatsApp:** a receive-only Cloud API adapter exists but is **switched off**; Meta disabled the business
+  account. See [docs/whatsapp.md](docs/whatsapp.md).
+
+## Layout
+
+| Path | What |
+|---|---|
+| `apps/web` | React + Vite dashboard (deployable to Vercel) |
+| `services/api` | Node + Express API: auth, uploads, review, Calendar, webhooks, queue consumers |
+| `services/ai-service` | Python worker: document processing and extraction |
+| `packages/schemas` | JSON Schemas shared by Node and Python (TS and Pydantic are generated) |
+| `supabase/migrations` | Postgres schema, row-level security, least-privilege worker role, PGMQ queues |
+| `tests/evaluation` | Synthetic golden set and fixture generator for the extraction harness |
+| `docs/` | Setup guides |
+
+## Running it locally
+
+Requirements: Node 22+, pnpm 10, [uv](https://docs.astral.sh/uv/), Docker (for the local database and tests).
+
+```sh
+pnpm install
+uv sync --directory services/ai-service
+cp .env.example .env        # then fill it in (see the comments in the file)
+pnpm db:start               # local Supabase: Postgres, Auth, Storage, applies the migrations
+pnpm dev:api                # http://localhost:4000
+pnpm dev:worker
+pnpm dev:web                # http://localhost:5173
+```
+
+The app is single-user: create your user in Supabase (Authentication → Users), put its UUID in
+`ALLOWED_USER_ID`, and keep public sign-ups disabled.
+
+## Tests
+
+```sh
+pnpm typecheck
+pnpm test        # web + API (vitest) and worker (pytest)
+```
+
+API integration tests run against the **local** Docker database only (`TEST_DATABASE_URL`, local hosts
+enforced) and skip themselves when it is not running. External services (Google, Meta) are replaced by fakes.
+
+The extraction harness calls the real model and spends Cloudflare Neurons:
+`uv run --directory services/ai-service python -m app.evaluation.run --max-neurons 900`.
+
+## Guides
+
+- [Google Calendar setup](docs/google-setup.md) and [publishing the OAuth app](docs/google-publish.md)
+- [Deploying the site to Vercel and setting up hosted Supabase](docs/deploy-vercel.md)
+- [WhatsApp: status, the Cloud API adapter, and why unofficial libraries were not adopted](docs/whatsapp.md)
+- Design: [NoticeFlow_Implementation_Plan.md](NoticeFlow_Implementation_Plan.md)
+
+## Data handling
+
+Only the documents you upload are processed. Cloudflare Workers AI receives page images/text for extraction
+(no automatic fallback to any other AI provider); OCR runs locally. Google receives only the events you approve.
+Secrets live in `.env`, which is git-ignored. See [the privacy policy](apps/web/public/privacy.html).
