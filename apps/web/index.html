@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NoticeFlow: turn notices into a reviewed calendar</title>
+    <meta name="description" content="NoticeFlow reads the notices a student receives (exam timetables, assignments, course emails, internships), lets you review what it found, and adds approved items to a dedicated Google Calendar." />
+    <meta name="color-scheme" content="light dark" />
+  </head>
+  <body>
+    <div id="root">
+      <!-- Static fallback: what crawlers, reviewers and people without JavaScript see. React replaces it on load. -->
+      <main style="max-width:44rem;margin:0 auto;padding:2rem 1rem;font:16px/1.6 system-ui,sans-serif">
+        <h1>NoticeFlow</h1>
+        <p>NoticeFlow turns the notices a student receives (exam timetables, assignments, course emails and internship posters) into records you review, and adds the ones you approve to a dedicated calendar in your Google Calendar.</p>
+        <ul>
+          <li>Upload a notice (PDF or image). NoticeFlow proposes dates, subjects and deadlines.</li>
+          <li>You check each record against the original and edit or reject it.</li>
+          <li>Nothing is added to your calendar until you approve it, record by record.</li>
+          <li>With the Google Calendar permission it creates its own "NoticeFlow" calendar and cannot read or change your other calendars.</li>
+        </ul>
+        <p>NoticeFlow is a private tool; sign-ups are not open.</p>
+        <p><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a></p>
+        <noscript><p>Signing in requires JavaScript.</p></noscript>
+      </main>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
