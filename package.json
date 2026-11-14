@@ -1,0 +1,18 @@
+{
+  "name": "noticeflow",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.0.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev:api": "pnpm --filter @noticeflow/api dev",
+    "dev:web": "pnpm --filter @noticeflow/web dev",
+    "dev:worker": "uv run --directory services/ai-service python -m app.workers.consumer",
+    "dev:ai-api": "uv run --directory services/ai-service uvicorn app.main:app --port 8000",
+    "gen": "pnpm --filter @noticeflow/schemas gen && uv run --directory services/ai-service python ../../packages/schemas/scripts/gen_pydantic.py",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test && uv run --directory services/ai-service pytest",
+    "db:start": "npx supabase start",
+    "db:reset": "npx supabase db reset"
+  }
+}
