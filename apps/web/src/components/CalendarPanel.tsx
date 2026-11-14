@@ -1,0 +1,86 @@
+import { useState } from 'react';
+import type { CalendarAction } from '../lib/api';
+import { hasCalendarDate, type RecordRow } from '../lib/recordForm';
+
+interface Props {
+  record: RecordRow;
+  connected: boolean;
+  disabled: boolean; // unsaved edits, or another action in flight
+  onAction: (action: CalendarAction, id: string) => Promise<void>;
+}
+
+/**
+ * Calendar controls for an APPROVED record. Adding to Calendar is a second, explicit approval:
+ * every button says what it will do, and nothing happens automatically.
+ */
+export function CalendarPanel({ record, connected, disabled, onAction }: Props) {
+  const [error, setError] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
+  const link = record.calendar ?? null;
+
+  async function run(action: CalendarAction) {
+    setError(null);
+    setWorking(true);
+    try {
+      await onAction(action, record.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Something went wrong');
+    } finally {
+      setWorking(false);
+    }
+  }
+  const off = disabled || working;
+
+  let body;
+  if (link?.sync_status === 'pending') {
+    body = <p role="status" className="muted">Adding to your calendar…</p>;
+  } else if (link?.sync_status === 'conflict') {
+    body = (
+      <>
+        <p role="alert" className="warn">{link.last_error ?? 'This event was changed in Google Calendar.'} Which version should win?</p>
+        <div className="rec-actions">
+          <button type="button" disabled={off} onClick={() => run('keep_google')} title="Leave the event as it is in Google Calendar. Nothing is changed there.">Keep the Google Calendar version</button>
+          <button type="button" className="danger" disabled={off} onClick={() => run('overwrite_google')} title="Replace the event in Google Calendar with this record.">Overwrite with this record</button>
+        </div>
+      </>
+    );
+  } else if (link?.sync_status === 'failed') {
+    body = (
+      <>
+        <p role="alert" className="error">Could not add to your calendar: {link.last_error ?? 'unknown error'}</p>
+        <button type="button" disabled={off || !connected} onClick={() => run('create')}>Try again</button>
+      </>
+    );
+  } else if (link?.sync_status === 'synced') {
+    const stale = (link.last_synced_version ?? 0) < record.version;
+    body = (
+      <>
+        <p className="ok">✓ On your calendar{stale ? ', but this record has changed since.' : '.'}</p>
+        {stale && (
+          <button type="button" disabled={off || !connected} onClick={() => run('update')} title="Change the existing event in your calendar to match this record.">
+            Update the calendar event
+          </button>
+        )}
+      </>
+    );
+  } else if (!hasCalendarDate(record)) {
+    body = <p className="muted small">Add a date to this record to put it on your calendar.</p>;
+  } else if (!connected) {
+    body = <p className="muted small">Connect Google Calendar (on the Inbox page) to add this to your calendar.</p>;
+  } else {
+    body = (
+      <button type="button" className="primary" disabled={off} onClick={() => run('create')}
+        title="Creates one event in your NoticeFlow calendar. You can change or remove it later.">
+        Add to Google Calendar
+      </button>
+    );
+  }
+
+  return (
+    <section className="calendar" aria-label="Calendar">
+      <h3>Calendar</h3>
+      {body}
+      {error && <p role="alert" className="error">{error}</p>}
+    </section>
+  );
+}
