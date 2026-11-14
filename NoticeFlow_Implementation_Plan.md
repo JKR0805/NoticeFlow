@@ -1,14 +1,32 @@
 # NoticeFlow --- Complete Implementation Plan
 
-**Version:** 1.1 (revised from 1.0)\
-**Prepared:** 14 November 2026\
+**Version:** 1.2 (revised from 1.1)\
+**Prepared:** 14 November 2026 · **Revised:** 14 November 2026 (v1.2)\
 **Project:** Private, single-user personal/portfolio project\
 **Core workflow:** Receive a notice → understand it → create structured
 records → review/edit → approve → synchronise to Google Calendar.
 
 ------------------------------------------------------------------------
 
-## 0. Changes from v1.0
+## 0. Changes
+
+### v1.2 --- Telegram assistant; WhatsApp disabled
+
+-   **WhatsApp outcome:** the receive-only Cloud API adapter was built (M5) and tested against a fake Meta.
+    During the first live test Meta disabled the app and its WhatsApp Business account for "breach of Terms of
+    Acceptable Use" (14 November 2026), which is the policy gate this plan warned about (§1, §8.3, §8.4). The
+    code stays in the repository, switched off. Unofficial WhatsApp libraries were evaluated and rejected (§8.1).
+-   **New chat channel, Telegram (§8A):** a private bot that accepts text, photos, documents and voice notes,
+    replies, and acts as a living to-do list (answers, reminders, daily digest, done/snooze/undo). The model
+    only interprets messages; code executes and templates write the answers. Approvals still need an explicit
+    button press, and record approval and Calendar approval stay separate.
+-   **Scope (§2):** voice transcription (Telegram voice notes, via Cloudflare Whisper) and bot replies to the
+    owner move into scope.
+-   **Data model (§7, §8A.9):** task state on records, reminders, chat turns, outbound messages, preferences.
+-   **Milestones (§18):** new M6 (Telegram intake) and M7 (Telegram assistant and to-do list); email becomes
+    M8, product intelligence M9, reliability M10.
+
+### v1.1 --- fixes to v1.0
 
 This revision fixes architectural gaps, security holes and data-model
 defects found while reviewing v1.0.
@@ -111,7 +129,8 @@ defects found while reviewing v1.0.
 NoticeFlow is a student-focused academic and opportunity organiser. It
 collects examination schedules, assignments, class timetable changes,
 online-course notices, internships, scholarships and other opportunities
-from manual uploads, WhatsApp and email. It converts unstructured
+from manual uploads, a private Telegram bot and email (WhatsApp was
+built but is disabled; §8). It converts unstructured
 content into structured, traceable records. The user reviews and
 approves records before any external action.
 
@@ -126,7 +145,8 @@ approves records before any external action.
   Database/Auth/Storage   Supabase
   Queue                   Supabase Queues / PGMQ (two queues, both directions)
   First ingestion         Manual upload (core loop is proven before external channels)
-  WhatsApp                WhatsApp Business Platform Cloud API (policy-gated adapter)
+  WhatsApp                Cloud API adapter built; disabled after Meta suspended the account (§8)
+  Chat channel            Private Telegram bot: intake + conversational to-do assistant (§8A)
   Email                   Forwarding via Cloudflare Email Routing first; Gmail API later
   Calendar                Google Calendar API, dedicated NoticeFlow calendar
   AI                      Provider-independent adapters; benchmark before choosing
@@ -135,10 +155,10 @@ approves records before any external action.
 
 ### Product statement
 
-> NoticeFlow collects information from uploaded documents, WhatsApp and
-> email, understands academic and opportunity-related notices, organises
-> them into structured records, and lets the student review and approve
-> calendar actions.
+> NoticeFlow collects information from uploaded documents, a private
+> Telegram bot and email, understands academic and opportunity-related
+> notices, organises them into structured records and a living to-do
+> list, and lets the student review and approve calendar actions.
 
 ### Important platform caveats
 
@@ -173,6 +193,11 @@ primary push channel and optionally add a Telegram bot adapter (Telegram
 bots are permitted for personal use). Both feed the same `source_items`
 pipeline. See [Section 22](#22-official-documentation-and-references).
 
+**Outcome (14 November 2026):** the gate failed. Meta disabled the app and
+WhatsApp Business account during the first live test. Telegram (§8A)
+is now the chat channel and email forwarding (§9) the second push
+channel. No replacement Meta accounts are to be created.
+
 ------------------------------------------------------------------------
 
 ## 2. Scope
@@ -180,7 +205,11 @@ pipeline. See [Section 22](#22-official-documentation-and-references).
 ### In scope
 
 -   Manual image/PDF upload (first ingestion channel).
--   WhatsApp Business Cloud API inbound messages and media.
+-   Private Telegram bot: text, photo, document and voice-note intake;
+    replies, questions about the user's own records, a to-do list with
+    reminders and a daily digest (§8A).
+-   Voice-note transcription for the Telegram channel.
+-   WhatsApp Business Cloud API inbound adapter (built; disabled, §8).
 -   Email forwarding into NoticeFlow.
 -   Later Gmail OAuth integration with narrow access.
 -   Native PDF/email text extraction.
@@ -198,7 +227,10 @@ pipeline. See [Section 22](#22-official-documentation-and-references).
 ### Explicitly out of scope initially
 
 -   Public multi-user SaaS deployment.
--   General-purpose chatbot.
+-   General-purpose chatbot. The Telegram assistant answers only from
+    NoticeFlow's own records and never generates facts.
+-   Sending messages to anyone other than the paired owner.
+-   Treating forwarded content as instructions.
 -   AI-generated WhatsApp replies or automated WhatsApp reminders.
 -   Automatic email replies.
 -   Automatic internship/course registration.
@@ -206,7 +238,8 @@ pipeline. See [Section 22](#22-official-documentation-and-references).
 -   Reading arbitrary personal WhatsApp chats or groups.
 -   Unofficial WhatsApp Web automation, scraping or reverse-engineered
     clients.
--   Audio transcription (audio messages are stored as `unsupported`).
+-   Audio transcription outside Telegram voice notes (WhatsApp/email
+    audio is stored as `unsupported`).
 -   Native mobile app.
 -   Vector database without a demonstrated need.
 -   Microservices beyond the Node application and Python AI-processing
@@ -219,8 +252,9 @@ pipeline. See [Section 22](#22-official-documentation-and-references).
 
 ### 3.1 Upload or forward a notice → dashboard → Calendar
 
-1.  User uploads a file in the dashboard, or forwards a message, image
-    or PDF to the configured WhatsApp number or email address.
+1.  User uploads a file in the dashboard, or sends/forwards a message,
+    image, PDF or voice note to the Telegram bot (§8A), or forwards an
+    email.
 2.  For WhatsApp/email, the inbound request is authenticated (signature
     / HMAC) and the sender is checked against the allowlist. Unknown
     senders are quarantined.
@@ -285,6 +319,21 @@ proposed change in `record_revisions`, show a field-level diff, retain
 both source documents and ask for approval. Patch the existing Google
 event after approval rather than creating a duplicate.
 
+### 3.6 Telegram: forward, ask, act
+
+1.  The student forwards a timetable photo to the bot. The bot replies
+    "Got it, reading your timetable..." and, when extraction finishes,
+    sends a card with the extracted rows for their branch and buttons:
+    Approve / Reject / Open in dashboard.
+2.  They press Approve. The card updates and offers a separate
+    "Add to Google Calendar" button.
+3.  Later they send a voice note: "what's due this week?". The bot
+    replies "I heard: what's due this week?" and a list built from their
+    approved, open records.
+4.  "Done with the DBMS assignment" → the bot marks it done (with Undo).
+5.  The evening before the exam the bot sends a reminder; each morning a
+    digest of today's items and anything waiting for review.
+
 ------------------------------------------------------------------------
 
 ## 4. Architecture
@@ -295,7 +344,8 @@ not create many microservices.
 ``` text
 INPUTS
   Manual upload (dashboard)
-  WhatsApp Business Cloud API  (signature + sender allowlist)
+  Telegram bot  (secret-token webhook + paired owner; replies via outbound queue, §8A)
+  WhatsApp Business Cloud API  (signature + sender allowlist; DISABLED, §8)
   Email forwarding via Cloudflare Email Worker (HMAC + sender allowlist)
   Gmail later
           |
@@ -564,7 +614,8 @@ noticeflow/
 │   │       │   ├── users/
 │   │       │   ├── sources/
 │   │       │   ├── uploads/
-│   │       │   ├── whatsapp/
+│   │       │   ├── whatsapp/        (built; disabled)
+│   │       │   ├── telegram/        (v1.2: webhook, pairing, outbound, assistant, reminders)
 │   │       │   ├── email/
 │   │       │   ├── files/
 │   │       │   ├── jobs/
@@ -621,6 +672,7 @@ noticeflow/
 │   ├── database.md
 │   ├── api-contracts.md
 │   ├── whatsapp.md
+│   ├── telegram.md
 │   ├── email-setup.md
 │   └── threat-model.md
 ├── pnpm-workspace.yaml
@@ -705,6 +757,13 @@ Every user-owned table must have `user_id` or an unambiguous ownership
 path. Enable Supabase Row Level Security on every table even for the
 single-user version (see §16 for how RLS is used).
 
+### Additions in v1.2 (Telegram and to-do list)
+
+See §8A.9 for the full list: `telegram_link_codes`, `chat_turns`,
+`chat_actions`, `outbound_messages`, `reminders`, `user_preferences`;
+`notice_records.task_status` / `snoozed_until` / `completed_at`;
+`approvals.channel`; `source_type` gains `telegram`.
+
 ### State machines
 
 ``` text
@@ -726,6 +785,17 @@ record_revisions.status:
 
 calendar_links.sync_status:
   pending → synced | failed | conflict
+
+notice_records.task_status   (approved records only; independent of status)
+  open → done | dismissed
+  open → snoozed (until) → open
+  done | dismissed → open   (undo / reopen)
+
+reminders.status:
+  pending → sent | cancelled
+
+outbound_messages.status:
+  queued → sending → sent | failed | unknown   (never blindly retried)
 ```
 
 Record approval and Calendar approval are **separate transitions**. An
@@ -809,6 +879,14 @@ source relationship.
 
 ## 8. WhatsApp Business Cloud API integration
 
+> **Status (14 November 2026): built and disabled.** Meta disabled the
+> NoticeFlow app and its WhatsApp Business account for "breach of Terms
+> of Acceptable Use" during the first live test. The adapter below is
+> implemented and tested against a fake Meta, and stays off
+> (`WHATSAPP_WEBHOOK_ENABLED=false`). Do not create replacement Meta
+> accounts or numbers. Telegram (§8A) is the chat channel instead. See
+> `docs/whatsapp.md`.
+
 WhatsApp is an **ingestion adapter**. It is built after the upload-based
 core loop works (Milestone 5) and stays behind
 `WHATSAPP_WEBHOOK_ENABLED`.
@@ -818,6 +896,12 @@ core loop works (Milestone 5) and stays behind
 Use Meta's WhatsApp Business Platform Cloud API. Do not use
 `whatsapp-web.js`, Baileys, browser automation, scraping or
 reverse-engineered WhatsApp Web protocols.
+
+These were re-evaluated after Meta's decision (v1.2) and still rejected:
+they break WhatsApp's terms (the number can be banned), a linked-device
+session can read every chat on the account, and in December 2025 a
+malicious Baileys look-alike on npm (`lotusbail`) stole sessions. See
+`docs/whatsapp.md` for the evaluation.
 
 Meta hosts the Cloud API and documents webhooks as a core part of the
 platform.
@@ -981,6 +1065,183 @@ META_GRAPH_API_VERSION=
 Pin a currently supported Graph API version in configuration rather than
 scattering it through code. Sender allowlists live in the
 `integrations` table, not in environment variables.
+
+------------------------------------------------------------------------
+
+## 8A. Telegram bot: intake, conversation and a living to-do list
+
+Telegram replaces WhatsApp as the chat channel (§8 status). Telegram's Bot API is official, free and allows
+personal bots, and bots may reply, so NoticeFlow can be a two-way assistant here, not only a dropbox.
+
+The bot does two jobs:
+
+1.  **Intake:** anything the owner sends or forwards (text, photo, document, voice note) becomes a source in the
+    same pipeline as an upload.
+2.  **Assistant:** it talks back. It confirms what it received, shows extracted records with buttons, answers
+    questions about the owner's own data ("what's due this week?"), keeps a to-do list (done, snooze, undo) and
+    sends reminders and a daily digest.
+
+It is **not** a general-purpose chatbot: it answers only from NoticeFlow's own records, and the language model
+never writes facts into a reply (see 8A.6).
+
+### 8A.1 Setup and pairing
+
+1.  Create a bot with **@BotFather**. Keep the bot token secret: it is full control of the bot.
+2.  `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (random, 32+ chars) and `TELEGRAM_BOT_ENABLED=true` in `.env`.
+3.  On startup (or from Settings) Node calls `setWebhook` with the public HTTPS URL
+    `https://<api-host>/webhooks/telegram`, `secret_token=TELEGRAM_WEBHOOK_SECRET`,
+    `allowed_updates=["message","callback_query"]` and `drop_pending_updates` on first setup.
+4.  **Pairing:** Settings → Telegram shows a one-time link `https://t.me/<bot>?start=<code>` (random, single use,
+    expires in 10 minutes, stored hashed). `/start <code>` binds that Telegram **user id** and private **chat id**
+    to the NoticeFlow user in `integrations`. Unpairing deletes the binding. Only one paired chat.
+5.  Group chats, channels and inline mode are not used. The bot ignores every update that is not from the paired
+    user in a private chat. Unpaired senders get one fixed reply ("This is a private bot.") at most once a day per
+    sender, and nothing they send is stored beyond a counter.
+
+### 8A.2 Webhook
+
+-   `POST /webhooks/telegram`. Reject (401) unless the `X-Telegram-Bot-Api-Secret-Token` header matches,
+    compared in constant time, **before** parsing.
+-   Dedup on `update_id` in `inbound_events` (`channel='telegram'`); redelivery is a no-op.
+-   In **one transaction**: receipt + `source_items` (for intake) or a `chat_turns` row (for conversation) +
+    the next queue message. Then return 200. The webhook never calls Telegram, downloads files or calls AI;
+    replies go out through the outbound queue (8A.7).
+
+### 8A.3 What the bot accepts
+
+  Input                         Handling
+  ----------------------------- ------------------------------------------------------------------------------
+  Text                          Routed (8A.4): a notice to file, a question, or a to-do command
+  Forwarded text                Always a **notice** (never an instruction, whatever it says)
+  Photo                         Notice. Largest size from `getFile`; identified by content; normal pipeline
+  Document (PDF, PNG/JPEG/WEBP) Notice. Other document types stored as `unsupported`
+  Voice note / audio            Transcribed (8A.5), then routed like text; forwarded voice is always a notice
+  Caption on photo/document     Read **as part of the notice** (unlike WhatsApp captions today)
+  Stickers, video, location...  Stored as `unsupported`; the bot says so
+
+Files are fetched by the Node `ingest` consumer (`FETCH_TELEGRAM_FILE` job) with `getFile`; the Bot API's cloud
+download limit is 20 MB. The download URL contains the bot token, so it is never logged or stored.
+
+### 8A.4 Routing a message: notice, question or command
+
+Order of precedence (deterministic first, model last):
+
+1.  **Explicit commands:** `/today`, `/week`, `/due`, `/todo`, `/done`, `/snooze`, `/undo`, `/review`,
+    `/digest on|off`, `/help`, `/settings`. Parsed by code.
+2.  **Forwarded content and files** are notices. Always.
+3.  **Button presses** (`callback_query`) carry an opaque id (≤ 64 bytes) that maps to a server-side
+    `chat_actions` row; the button never encodes the action itself.
+4.  **Free text and transcribed voice from the owner** go to the intent model (8A.6), which returns one of:
+    `file_notice`, `query`, `todo_update`, `create_task`, `smalltalk_or_unclear`. Low confidence or
+    `unclear` → the bot asks, with buttons: "Save as a notice" / "That was a question".
+
+### 8A.5 Voice notes
+
+-   Transcription runs in the Python worker with Cloudflare Workers AI Whisper
+    (`@cf/openai/whisper-large-v3-turbo`): same provider as extraction, so no new data processor.
+-   Limits: duration cap (`TELEGRAM_MAX_VOICE_SECONDS`, default 300) and the daily Neuron budget.
+-   The bot always echoes what it heard ("I heard: ...") before anything changes, and voice-derived
+    state changes always get a confirm/undo button.
+-   The transcript is stored as the source's `body_text` with `transcribed=true`; the audio file is kept
+    under the normal retention rules. Date anchor for "tomorrow" = the message time.
+
+### 8A.6 The assistant: how replies stay truthful and safe
+
+-   **The model only interprets; code acts and answers.** The intent model (70B text model on Workers AI,
+    JSON output validated against `assistant-intent.schema.json`) turns a message into a structured intent,
+    for example `{intent: "query", range: "this_week", types: ["assignment","exam"], status: "open"}`.
+    Node runs the query (scoped by `user_id`) and renders the reply from the rows with **templates**. The
+    model never sees records it was not given and never invents dates, so answers cannot be hallucinated.
+-   **Context:** the last few turns of `chat_turns` (bounded, 30-day retention) are given to the intent model
+    so "snooze that one" resolves against what the bot just showed; references resolve to record ids shown in
+    that turn, never to free-text guesses.
+-   **Prompt injection:** forwarded content and documents are never passed to the intent model as
+    instructions; they go to extraction as data. Only the owner's own typed or spoken messages are interpreted.
+-   **Action tiers:**
+
+  Tier                               Examples                                   Rule
+  ---------------------------------- ------------------------------------------ ------------------------------------
+  Read-only                          what's due, today, show this week          Execute immediately
+  Internal, reversible               mark done, snooze, reopen, add a task      Execute with an **Undo** button
+                                                                                (inferred from free text → confirm
+                                                                                button first)
+  Approvals                          approve records, add to Google Calendar    **Only by pressing a button** on a
+                                                                                card that lists exactly what will
+                                                                                happen; never from free text alone
+  Destructive / outside NoticeFlow   delete data, message anyone else          Not available in the bot
+
+-   Record approval and Calendar approval stay **separate** buttons and separate `approvals` rows
+    (`channel='telegram'`), exactly like the dashboard. "Approve all" in chat produces a confirmation card, not
+    an approval.
+
+### 8A.7 Talking back: outbound messages
+
+-   All bot messages go through an `outbound_messages` queue consumed by Node (`sendMessage`, `editMessageText`,
+    `answerCallbackQuery`). Respect Telegram's limits (about one message per second per chat; 4096 characters
+    per message: split long lists; HTML parse mode with escaping).
+-   Sends are **at most once**: a row moves `queued → sending → sent | failed`; a timeout after sending is
+    marked `unknown` and not retried blindly (a duplicate reminder is worse than a missing one, which the digest
+    covers).
+-   Messages go **only to the paired chat**. Nothing is ever sent to any other user or group.
+-   What the bot sends:
+    -   **Receipt:** "Got it, reading your timetable..." then the extracted records as a card with
+        Approve / Reject / Open in dashboard, and a separate "Add to Google Calendar" button once approved.
+    -   **Answers** to questions and commands (templated).
+    -   **Reminders** before exams, deadlines and events (default 1 day and 2 hours before; configurable).
+    -   **Daily digest** at a chosen time (default 07:30 local): today's items, items due in the next 3 days,
+        and notices waiting for review.
+    -   **Problems:** extraction failed, Calendar conflict or failed sync, Google disconnected.
+    -   **Quiet hours** (default 23:00–07:00) hold non-urgent messages until they end.
+
+### 8A.8 The living to-do list
+
+-   Approved records gain a **task state**, separate from approval: `open → done | dismissed`, `open → snoozed
+    (until) → open`, with `completed_at`. Done/snoozed items drop out of reminders and the digest; Undo restores.
+-   **Tasks created in chat** ("remind me to pay the hostel fee by Friday") become a text source → extraction →
+    a **draft** record shown as a card. The bot's confirm button approves it (an explicit approval, recorded).
+    Nothing skips the draft stage.
+-   Reminders are rows in `reminders` (record, fire time, kind, status). A Node scheduler runs every minute,
+    claims due rows with `FOR UPDATE SKIP LOCKED`, and enqueues outbound messages. When a record's date
+    changes, done or snoozed, its pending reminders are recomputed in the same transaction.
+-   The dashboard shows the same task state (Overview: open items; filters for done/snoozed), so chat and
+    dashboard are two views of one list.
+
+### 8A.9 Data model additions
+
+  Table / change                   Purpose
+  -------------------------------- ---------------------------------------------------------------------
+  `integrations` (telegram row)    Paired Telegram user id + chat id, paired_at; no tokens
+  `telegram_link_codes`            Hashed one-time pairing codes with expiry
+  `chat_turns`                     Conversation turns (direction, text or transcript, intent JSON,
+                                   record ids shown); 30-day retention
+  `chat_actions`                   Server-side meaning of each inline button; single use; expiry
+  `outbound_messages`              Queued/sent bot messages with Telegram message ids and status
+  `reminders`                      Scheduled reminders per record; status `pending → sent | cancelled`
+  `user_preferences`               Digest time, reminder offsets, quiet hours, digest on/off
+  `notice_records` columns         `task_status`, `snoozed_until`, `completed_at`
+  `source_type` enum               + `telegram`; `source_items.transcribed`
+  `approvals.channel`              `dashboard` or `telegram`
+  Queues                           + `assistant` (Node → Python: intent/transcription),
+                                   `assistant_results` (Python → Node), `outbound_messages`
+
+The `ai_worker` role still cannot read records: Python returns intents and transcripts only; Node executes.
+
+### 8A.10 Security and privacy notes
+
+-   Bot chats are **not end-to-end encrypted**: messages pass through Telegram's servers. The privacy
+    policy must say so, and the bot is not suitable for sensitive personal documents.
+-   Secrets: `TELEGRAM_BOT_TOKEN` (never logged; download URLs contain it), `TELEGRAM_WEBHOOK_SECRET`.
+    Rotating the token via BotFather requires re-running `setWebhook`.
+-   Review Telegram's Bot Platform terms before relying on it; keep the bot private (no public listing).
+
+### 8A.11 Environment variables
+
+``` dotenv
+TELEGRAM_BOT_ENABLED=false
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_WEBHOOK_SECRET=        # 32+ random chars; sent by Telegram in X-Telegram-Bot-Api-Secret-Token
+TELEGRAM_MAX_VOICE_SECONDS=300
+```
 
 ------------------------------------------------------------------------
 
@@ -1357,12 +1618,13 @@ text similarity insufficient.
   Review                              Records and revisions awaiting
                                       approval
 
-  Integrations                        WhatsApp, email and Calendar status;
-                                      sender allowlists
+  Integrations                        Telegram pairing, email and Calendar
+                                      status; sender allowlists; WhatsApp
+                                      (disabled)
 
   Settings                            Profile (branch/section/semester),
-                                      timezone, date format, retention
-                                      and preferences
+                                      timezone, date format, retention,
+                                      reminders, digest and quiet hours
   -----------------------------------------------------------------------
 
 ### Review screen
@@ -1478,6 +1740,10 @@ a record is rejected. Require separate deletion approval.
     bound to the private network/localhost.
 -   Verify WhatsApp webhook signatures and email HMACs; enforce sender
     allowlists.
+-   Telegram: verify `X-Telegram-Bot-Api-Secret-Token` before parsing;
+    act only on the paired user in a private chat; inline buttons map to
+    single-use server-side actions; the bot token and file URLs are never
+    logged (§8A.10).
 
 ### Secrets
 
@@ -1542,7 +1808,9 @@ Build a manually labelled dataset before claiming the system works.
 -   **Milestone 2:** a golden set of 20--30 public or synthetic examples
     with expected JSON, plus a scoring script. Used to choose the
     default provider and as a regression gate from day one.
--   **Milestone 7:** expand to 100--150 examples, then 300--500.
+-   **Milestone 9:** expand to 100--150 examples, then 300--500.
+-   **Milestone 7:** a separate intent set (50+ typed and transcribed
+    chat messages with expected intents) for the Telegram assistant.
 
 Include clear timetables, multi-branch timetables, merged-cell tables,
 multiple exam sessions, blurry/rotated screenshots, multi-page PDFs,
@@ -1686,7 +1954,42 @@ through the same pipeline; repeated delivery does not duplicate
 sources; the webhook never waits for media or AI; messages from unknown
 numbers are quarantined.
 
-### Milestone 6 --- Email
+**Status:** built and tested against a fake Meta; Meta disabled the
+account at the first live test (§8). Switched off.
+
+### Milestone 6 --- Telegram intake
+
+-   Bot setup, `setWebhook` with secret token, pairing via one-time code.
+-   Webhook: secret check before parsing, `update_id` dedup, receipt +
+    source + job in one transaction.
+-   Text, forwarded text, photo, document and caption intake through the
+    existing pipeline; `FETCH_TELEGRAM_FILE` in the `ingest` consumer.
+-   Voice notes: Whisper transcription in the worker, "I heard: ..." echo.
+-   Outbound queue: receipt message and the extraction-result card with
+    Approve / Reject / Calendar buttons (separate approvals,
+    `channel='telegram'`).
+-   Settings: pair/unpair; tests with a fake Telegram API.
+
+**Exit:** a photo, PDF, text and voice note sent to the bot each become
+reviewable records; approving from the card is recorded exactly like the
+dashboard; redelivery creates nothing new; unpaired senders are ignored.
+
+### Milestone 7 --- Telegram assistant and living to-do list
+
+-   Intent schema + intent model; routing precedence (commands, forwards,
+    buttons, then the model); clarification buttons.
+-   Templated answers: today, this week, due soon, waiting for review.
+-   Task state on records (done/snooze/dismiss/undo) in chat and dashboard.
+-   Tasks created in chat → draft → confirm card.
+-   Reminders scheduler, daily digest, quiet hours, preferences UI.
+-   Intent evaluation set and regression tests; prompt-injection tests
+    (forwarded "approve everything" never approves anything).
+
+**Exit:** the student can run their week from Telegram: ask what is
+due, mark things done, get reminders, and approve new notices with
+buttons, while every approval is still explicit and logged.
+
+### Milestone 8 --- Email
 
 -   Cloudflare Email Worker → `POST /webhooks/email` with HMAC.
 -   Routing token + sender allowlist.
@@ -1698,7 +2001,7 @@ numbers are quarantined.
 **Exit:** a forwarded course/internship email becomes reviewable
 records.
 
-### Milestone 7 --- Product intelligence
+### Milestone 9 --- Product intelligence
 
 -   Student profile and subject association.
 -   Course tracking.
@@ -1707,7 +2010,6 @@ records.
     patch approval.
 -   Cross-source deduplication.
 -   Search/filter.
--   Internal reminders/preferences.
 -   Evaluation expansion to 100--150 examples and holdout regression
     suite.
 
@@ -1715,7 +2017,7 @@ records.
 approved, patches the existing Calendar event; the app organises
 ongoing academic information, not merely isolated uploads.
 
-### Milestone 8 --- Reliability and polish
+### Milestone 10 --- Reliability and polish
 
 -   Failure recovery and queue monitoring.
 -   Data retention/deletion.
@@ -1787,6 +2089,11 @@ TOKEN_ENCRYPTION_KEY=           # 32 bytes, base64
 
 AI_SERVICE_URL=http://localhost:8000   # health/admin only
 AI_SERVICE_AUTH_TOKEN=
+
+TELEGRAM_BOT_ENABLED=false
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_WEBHOOK_SECRET=
+TELEGRAM_MAX_VOICE_SECONDS=300
 ```
 
 ### Python `.env.example`
@@ -1831,7 +2138,12 @@ Initial choices:
 -   NVIDIA/Gemini/paid reference models only for public/synthetic
     benchmarks until terms are reviewed.
 -   Google Calendar API within published quotas.
--   Meta test assets for WhatsApp development.
+-   Meta test assets for WhatsApp development (the account is now
+    disabled; §8).
+-   Telegram Bot API (free). Voice transcription and the intent model
+    use Cloudflare Neurons from the same daily budget as extraction;
+    intent calls are small text calls, but voice notes and chat volume
+    must be measured before relying on the free allocation.
 -   No paid BSP, Redis, vector database, GPU server or paid OCR
     subscription until local OCR is benchmarked.
 
@@ -1884,9 +2196,17 @@ retry; duplicate request suppression; usage dashboard.
 -   [ ] Approved changes patch mapped events; Google-side edits produce
     a conflict, not an overwrite.
 -   [ ] Failed processing can be retried manually.
--   [ ] WhatsApp test-number text arrives in Inbox.
--   [ ] WhatsApp image/PDF media is retrieved and stored asynchronously.
+-   [x] WhatsApp adapter built and tested against a fake Meta (live use
+    blocked: Meta disabled the account).
 -   [ ] Duplicate webhook delivery does not duplicate sources.
+-   [ ] Telegram: text, photo, PDF and voice note become reviewable
+    records.
+-   [ ] Telegram: records can be approved and added to Calendar with
+    separate buttons, recorded like dashboard approvals.
+-   [ ] Telegram: questions are answered only from the user's records;
+    done/snooze/undo work in chat and show in the dashboard.
+-   [ ] Telegram: reminders and the daily digest arrive on time and
+    respect quiet hours; no duplicates.
 -   [ ] Email forwarding works.
 
 ### Safety and reliability
@@ -1901,6 +2221,10 @@ retry; duplicate request suppression; usage dashboard.
     not downloaded.
 -   [ ] File type/size are validated.
 -   [ ] Prompt injection cannot trigger external actions.
+-   [ ] Forwarded Telegram content is never interpreted as a command.
+-   [ ] Free-text chat cannot approve records or Calendar actions
+    without a button press.
+-   [ ] The bot only ever messages the paired chat.
 -   [ ] Calendar action cannot bypass approval.
 -   [ ] Calendar retries are idempotent (deterministic event IDs).
 -   [ ] Source insert and job enqueue are atomic.
@@ -1909,7 +2233,8 @@ retry; duplicate request suppression; usage dashboard.
 ### Evaluation
 
 -   [ ] 20--30 example golden set by Milestone 2; 100--150 by
-    Milestone 7.
+    Milestone 9.
+-   [ ] Telegram intent set (50+ messages) by Milestone 7.
 -   [ ] Fixed holdout set.
 -   [ ] Classification/date/table/branch metrics.
 -   [ ] Provider latency and quota tracking.
@@ -1945,6 +2270,16 @@ pricing change.
 6.  [Meta System
     Users](https://developers.facebook.com/docs/marketing-api/system-users/)
     --- long-lived access tokens.
+
+### Telegram
+
+-   [Telegram Bot API](https://core.telegram.org/bots/api) --- webhooks
+    (`setWebhook`, `secret_token`), `getFile` (20 MB limit), messages,
+    inline keyboards and callback queries.
+-   [Bots: features](https://core.telegram.org/bots/features) and
+    [Bots FAQ, including rate limits](https://core.telegram.org/bots/faq).
+-   [Telegram Bot Platform Developer Terms](https://telegram.org/tos/bot-developers).
+-   [Cloudflare Workers AI: Whisper large v3 turbo](https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/).
 
 ### Supabase
 
@@ -2038,11 +2373,18 @@ pricing change.
     workflow works.
 11. Add the WhatsApp adapter, then the email adapter.
 
+**Status (v1.2):** steps 1--10 are done and the WhatsApp adapter is
+built but disabled (§8). Next: the Telegram bot (M6, M7), then email
+(M8).
+
 **First demonstrable milestone (M4):** upload a timetable image, see it
 appear in NoticeFlow, extract the examination rows for the student's
 branch, correct them in the dashboard, approve them and create the
 corresponding events in the NoticeFlow Google calendar.
 
-**Second demonstration (M5):** forward the same timetable to the
-WhatsApp Business test number and watch it flow through the identical
-pipeline.
+**Second demonstration (M6):** forward the same timetable to the
+Telegram bot, approve the rows from the reply card, and add them to
+Google Calendar with the separate button.
+
+**Third demonstration (M7):** ask the bot "what's due this week?",
+mark an item done, and receive the next morning's digest.

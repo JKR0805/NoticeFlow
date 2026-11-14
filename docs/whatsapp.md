@@ -6,7 +6,7 @@ Cloud API**. During the first live test, Meta disabled the NoticeFlow app and it
 likely triggers are the two policy questions this guide always warned about (below).
 
 The code is still in the repository, fully tested against a fake Meta, and does nothing unless
-`WHATSAPP_WEBHOOK_ENABLED=true`. Uploads (and, later, email forwarding) are the supported ways to get notices in.
+`WHATSAPP_WEBHOOK_ENABLED=true`. Uploads are the supported way to get notices in today; a Telegram bot (plan §8A) is next.
 
 Do **not** create new Meta apps, business accounts or numbers to get around the decision: that is evading an
 enforcement action and can get your personal Facebook/WhatsApp accounts restricted too. If you want to contest
@@ -64,11 +64,11 @@ messages. They avoid Meta's business review entirely. They were evaluated for No
 
 ## Better options
 
-- **Email forwarding** (plan milestone M6): forward notice emails (and photos as attachments) to an address on
-  a domain you own, via Cloudflare Email Routing and an Email Worker. Fully within the terms of every service
-  involved. Needs a domain, which Google verification needs anyway.
-- **Telegram bot:** Telegram's Bot API allows personal bots. Forwarding a notice to your own bot gives the same
-  experience as WhatsApp forwarding, with an official, free API. Same adapter shape as the WhatsApp one.
+- **Telegram bot (planned next, plan §8A, milestones M6–M7):** Telegram's Bot API allows personal bots and
+  replies. Forward a notice, a photo, a PDF or a voice note to your own bot; it also answers questions about
+  your records, keeps a to-do list and sends reminders.
+- **Email forwarding (plan milestone M8):** forward notice emails to an address on a domain you own, via
+  Cloudflare Email Routing and an Email Worker. Needs a domain, which Google verification needs anyway.
 
 ## The Cloud API adapter (reference)
 
@@ -84,21 +84,77 @@ What exists in `services/api/src/modules/whatsapp` and `src/queue/ingest.ts`, in
 - **Text messages** are extracted directly; captions on images/PDFs are stored but not read by extraction.
 - **Date anchor:** "tomorrow" in a forward is resolved against when Meta received it.
 
-Configuration (all required when enabled; the API refuses to start otherwise):
+## Full setup, if Meta ever approves this use
+
+Kept for reference. **Do not do this with a new Meta account** to get around the earlier decision; only
+with Meta's explicit approval (for example after a successful appeal). Meta's dashboard changes often;
+the names below are what it showed in November 2026.
+
+### 1. Create the Meta app (test number)
+
+1. Create or use a Meta developer account at developers.facebook.com → **My Apps** → create an app with
+   the **WhatsApp** business-messaging use case.
+2. Open the WhatsApp use case: left sidebar **Use cases → Customize** on "Connect with customers through
+   WhatsApp" (older layouts: sidebar **WhatsApp**). Its sub-menu has **API Setup** and **Configuration**.
+3. **API Setup:** Meta gives you a **test number** (shown in the **From** field, e.g. `+1 555 …`) and its
+   **Phone number ID**. Under **To → Manage phone number list**, add your own WhatsApp number (up to 5);
+   Meta sends a confirmation code to it on WhatsApp.
+4. **App settings → Basic:** copy the **App secret**.
+5. **Access token:** API Setup can generate a temporary token (expires in about 24 hours). For anything longer,
+   create a **System User** in Business Settings with only the WhatsApp permissions.
+6. Note a currently supported **Graph API version** (for example `v21.0`).
+
+You do **not** need anything on **App Review → Permissions and features**: `whatsapp_business_messaging`
+and `whatsapp_business_management` at "Ready for testing" are enough for the test number. Do not register a
+real number ("Add phone number") or start Business Verification without Meta's approval of the use case.
+
+### 2. Configure NoticeFlow
+
+In the repo-root `.env` (git-ignored; never paste these into chat):
 
 ```
 WHATSAPP_WEBHOOK_ENABLED=true
-WHATSAPP_VERIFY_TOKEN=<long random string>
-WHATSAPP_APP_SECRET=<Meta app secret>
-WHATSAPP_ACCESS_TOKEN=<System User token with WhatsApp permissions>
-META_GRAPH_API_VERSION=<e.g. v21.0>
+WHATSAPP_VERIFY_TOKEN=<a long random string you invent>
+WHATSAPP_APP_SECRET=<App secret from step 1.4>
+WHATSAPP_ACCESS_TOKEN=<token from step 1.5>
+META_GRAPH_API_VERSION=<version from step 1.6>
 ```
 
-Setup outline: Meta app with the WhatsApp product → in the WhatsApp use case, **Configuration → Webhook**:
-callback `https://<api-host>/webhooks/whatsapp` and the verify token → subscribe to the **messages** field →
-**API Setup → To → Manage phone number list** to add your number → allow your number in NoticeFlow Settings.
-A public HTTPS address is required (a `cloudflared` quick tunnel works for testing, but its address changes on
-every restart).
+Generate the verify token with `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"`.
+Restart the API. If anything above is missing it refuses to start and names the missing setting.
+
+### 3. Make the webhook reachable over HTTPS
+
+Meta calls your server, so it needs a public HTTPS address. For testing, tunnel to the local API:
+`cloudflared tunnel --url http://localhost:4000` (or `ngrok http 4000`). A quick tunnel's address changes every
+time it restarts; update Meta's callback URL when it does. Every route except the webhooks and the Google
+callback requires your sign-in. Do **not** expose the Python worker.
+
+Self-check: `https://<tunnel-host>/webhooks/whatsapp` should answer **403** without the verify token. A **404**
+means the webhook is not enabled or the API was not restarted.
+
+### 4. Register the webhook with Meta
+
+1. **Configuration → Webhook → Edit** (some versions show the fields directly).
+2. **Callback URL:** `https://<tunnel-host>/webhooks/whatsapp`, the full path, not just the host.
+   **Verify token:** exactly your `WHATSAPP_VERIFY_TOKEN`. Click **Verify and save**: a green tick means the
+   handshake worked.
+3. **Webhook fields → Manage:** subscribe to **messages** (it covers text, images and documents).
+
+### 5. Allow your number, then test
+
+1. In NoticeFlow, **Settings → WhatsApp**: add your number with its country code, digits only
+   (`919876543210`). Only numbers on this list are processed; others are set aside unopened and listed there
+   with an Allow button.
+2. From your phone, message the test number: a text, then an image, then a PDF. Each should appear in the
+   Inbox within seconds.
+3. While the app is **unpublished**, Meta may deliver only the dashboard's **Test** webhooks, not real
+   messages. Going **Live** needs public Privacy Policy / Terms / data-deletion URLs (the site's `/privacy`,
+   `/terms` and `/privacy#data-deletion`), a category and an icon.
+
+If nothing arrives, check in order: the API log (it says when a webhook is rejected), the `messages`
+subscription, your number on both allowlists (Meta's recipient list and NoticeFlow's), and the unpublished
+state. A **401** in Meta's delivery log means `WHATSAPP_APP_SECRET` does not match the app.
 
 ## Sources
 

@@ -25,6 +25,15 @@ it to the calendar are separate decisions.
 - **WhatsApp:** a receive-only Cloud API adapter exists but is **switched off**; Meta disabled the business
   account. See [docs/whatsapp.md](docs/whatsapp.md).
 
+## What's next
+
+- **Telegram bot** (planned, [plan §8A](NoticeFlow_Implementation_Plan.md)): send or forward text, photos,
+  PDFs and voice notes to a private bot. It replies with the extracted records and Approve / Add to Calendar
+  buttons, answers questions about your own records ("what's due this week?"), keeps a to-do list
+  (done, snooze, undo) and sends reminders and a daily digest. The model only interprets messages: answers
+  come from your data, and approvals always need a button press.
+- **Email forwarding**, then change detection for revised timetables.
+
 ## Layout
 
 | Path | What |
@@ -71,7 +80,7 @@ The extraction harness calls the real model and spends Cloudflare Neurons:
 
 - [Google Calendar setup](docs/google-setup.md) and [publishing the OAuth app](docs/google-publish.md)
 - [Deploying the site to Vercel and setting up hosted Supabase](docs/deploy-vercel.md)
-- [WhatsApp: status, the Cloud API adapter, and why unofficial libraries were not adopted](docs/whatsapp.md)
+- [WhatsApp: status, full Cloud API setup, and why unofficial libraries were not adopted](docs/whatsapp.md)
 - Design: [NoticeFlow_Implementation_Plan.md](NoticeFlow_Implementation_Plan.md)
 
 ## Data handling

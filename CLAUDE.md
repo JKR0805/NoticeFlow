@@ -1,7 +1,7 @@
 # NoticeFlow — working notes for Claude
 
-Private, single-user app: notices (upload; email planned) → AI extraction → human review → Google Calendar.
-Design source of truth: [NoticeFlow_Implementation_Plan.md](NoticeFlow_Implementation_Plan.md) (v1.1).
+Private, single-user app: notices (upload; Telegram bot and email planned) → AI extraction → human review →
+Google Calendar. Design source of truth: [NoticeFlow_Implementation_Plan.md](NoticeFlow_Implementation_Plan.md) (v1.2).
 User-facing overview: [README.md](README.md). **Keep this file current:** update Status/Decisions in the same
 change that alters them. Keep it short; history belongs in git.
 
@@ -38,8 +38,9 @@ change that alters them. Keep it short; history belongs in git.
 
 ## Status
 - **M1–M4 done.** Upload → extraction → review → Google Calendar works; Calendar verified against real Google by the user. Hosted Supabase verified end to end (sign-in → upload → worker → drafts).
-- **M5 WhatsApp: built, tested against a fake Meta, switched off.** Meta disabled the app and WhatsApp Business account (2026-11-14, "Terms of Acceptable Use"). Do not create replacement Meta accounts. Unofficial libraries (Baileys, whatsapp-web.js) evaluated and **not adopted** (ToS violation, full-account access, supply-chain incident); details and the only acceptable design if the user insists are in `docs/whatsapp.md`. Alternatives: M6 email forwarding (needs a domain) or a Telegram bot adapter.
-- **Next:** M6 email forwarding (or Telegram), M7 change detection / `record_revisions`, M8 reliability.
+- **M5 WhatsApp: built, tested against a fake Meta, switched off.** Meta disabled the app and WhatsApp Business account (2026-11-14, "Terms of Acceptable Use"). Do not create replacement Meta accounts. Unofficial libraries (Baileys, whatsapp-web.js) evaluated and **not adopted** (ToS violation, full-account access, supply-chain incident); details and the only acceptable design if the user insists are in `docs/whatsapp.md`. Full Meta setup is kept in the guide for the case Meta approves the use.
+- **Next (plan v1.2 numbering):** M6 Telegram intake (text/photo/document/voice, reply cards with buttons), M7 Telegram assistant + living to-do list (templated answers, task state, reminders, digest), M8 email forwarding, M9 product intelligence / change detection, M10 reliability. Design: plan §8A.
+- **Telegram design rules (plan §8A):** the model only *interprets* owner messages into a validated intent; Node executes and templates write every answer (no model-written facts). Forwarded content is always a notice, never an instruction. Approvals (record and Calendar, still separate) only via button presses mapped to single-use server-side `chat_actions`. The bot messages only the paired chat; outbound sends are at-most-once. Voice → Cloudflare Whisper in the worker; `ai_worker` still cannot read records.
 - **User-side to-dos:** turn off "Allow new users to sign up" on the hosted project; paste the hosted anon key into `.env`; a stable API host (the quick tunnel's URL changes on restart); Google redirect URI for the deployed site.
 
 ## Known gaps
