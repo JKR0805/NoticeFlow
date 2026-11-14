@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://noticeflow.local/schemas/notice-record.schema.json",
+  "title": "NoticeRecordDraft",
+  "description": "One extracted record (exam, assignment, ...). Date-only values use *_date; timestamps use *_at. At most one form per value.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["record_type", "title", "timezone", "is_all_day", "evidence", "warnings"],
+  "properties": {
+    "record_type": {
+      "enum": ["exam", "class", "assignment", "task", "opportunity", "course", "announcement", "deadline"]
+    },
+    "title": { "type": "string", "minLength": 1 },
+    "description": { "type": ["string", "null"] },
+    "subject_or_course": { "type": ["string", "null"] },
+    "organizer": { "type": ["string", "null"] },
+    "applies_to": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "branch": { "type": ["string", "null"] },
+        "section": { "type": ["string", "null"] },
+        "semester": { "type": ["integer", "null"] }
+      }
+    },
+    "start_at": { "type": ["string", "null"], "format": "date-time" },
+    "start_date": { "type": ["string", "null"], "format": "date" },
+    "end_at": { "type": ["string", "null"], "format": "date-time" },
+    "end_date": { "type": ["string", "null"], "format": "date" },
+    "due_at": { "type": ["string", "null"], "format": "date-time" },
+    "due_date": { "type": ["string", "null"], "format": "date" },
+    "is_all_day": { "type": "boolean" },
+    "timezone": { "type": "string", "minLength": 1, "description": "IANA zone, e.g. Asia/Kolkata" },
+    "raw_date_text": { "type": ["string", "null"], "description": "Date/time text exactly as it appears in the source" },
+    "date_anchor": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["type", "value"],
+      "properties": {
+        "type": { "enum": ["original_sent_at", "received_at"] },
+        "value": { "type": "string", "format": "date-time" }
+      }
+    },
+    "location": { "type": ["string", "null"] },
+    "url": { "type": ["string", "null"] },
+    "eligibility": { "type": ["string", "null"] },
+    "instructions": { "type": "array", "items": { "type": "string" }, "default": [] },
+    "preselected": { "type": "boolean", "description": "True when applies_to matches the student profile" },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["field_name"],
+        "properties": {
+          "field_name": { "type": "string" },
+          "attachment_id": { "type": ["string", "null"], "format": "uuid" },
+          "page": { "type": ["integer", "null"], "minimum": 1 },
+          "table_row": { "type": ["integer", "null"], "minimum": 0 },
+          "table_col": { "type": ["integer", "null"], "minimum": 0 },
+          "bbox": { "type": ["array", "null"], "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
+          "quoted_text": { "type": ["string", "null"] },
+          "email_header": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code"],
+        "properties": {
+          "code": {
+            "enum": [
+              "ambiguous_year", "ambiguous_day_month", "relative_date_anchor", "conflicting_times",
+              "low_ocr_quality", "uncertain_table_row", "missing_field", "duplicate_candidate",
+              "model_parser_disagreement", "not_found_in_source", "date_inferred_from_page"
+            ]
+          },
+          "message": { "type": ["string", "null"] },
+          "field_name": { "type": ["string", "null"] }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://noticeflow.local/schemas/extraction-result.schema.json",
+  "title": "ExtractionResultMessage",
+  "description": "Queue message Python -> Node on the extraction_results queue.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["job_id", "source_id", "user_id", "status", "schema_version", "records"],
+  "properties": {
+    "job_id": { "type": "string", "format": "uuid" },
+    "source_id": { "type": "string", "format": "uuid" },
+    "user_id": { "type": "string", "format": "uuid" },
+    "extraction_run_id": { "type": ["string", "null"], "format": "uuid" },
+    "status": { "enum": ["complete", "failed", "waiting_quota"] },
+    "error": { "type": ["string", "null"] },
+    "retry_after_seconds": { "type": ["integer", "null"], "minimum": 0 },
+    "schema_version": { "const": "1.1" },
+    "records": {
+      "type": "array",
+      "items": { "$ref": "notice-record.schema.json" }
+    }
+  }
+}

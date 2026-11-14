@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://noticeflow.local/schemas/job.schema.json",
+  "title": "JobMessage",
+  "description": "Queue message Node -> Python (and ingest/calendar queues). IDs only, never file bytes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["job_id", "source_id", "user_id", "job_type", "schema_version"],
+  "properties": {
+    "job_id": { "type": "string", "format": "uuid" },
+    "source_id": { "type": "string", "format": "uuid" },
+    "user_id": { "type": "string", "format": "uuid" },
+    "job_type": {
+      "enum": ["PROCESS_SOURCE", "FETCH_WHATSAPP_MEDIA", "PARSE_EMAIL", "CALENDAR_CREATE", "CALENDAR_PATCH"]
+    },
+    "schema_version": { "const": "1.1" }
+  }
+}
