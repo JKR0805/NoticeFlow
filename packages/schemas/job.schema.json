@@ -11,7 +11,7 @@
     "source_id": { "type": "string", "format": "uuid" },
     "user_id": { "type": "string", "format": "uuid" },
     "job_type": {
-      "enum": ["PROCESS_SOURCE", "FETCH_WHATSAPP_MEDIA", "PARSE_EMAIL", "CALENDAR_CREATE", "CALENDAR_PATCH"]
+      "enum": ["PROCESS_SOURCE", "FETCH_WHATSAPP_MEDIA", "FETCH_TELEGRAM_FILE", "PARSE_EMAIL", "CALENDAR_CREATE", "CALENDAR_PATCH"]
     },
     "schema_version": { "const": "1.1" }
   }

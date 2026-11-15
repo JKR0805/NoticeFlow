@@ -123,7 +123,7 @@ file_size_limit = "50MiB"
 [storage.buckets.sources]
 public = false
 file_size_limit = "20MiB"
-allowed_mime_types = ["application/pdf", "image/png", "image/jpeg", "image/webp"]
+allowed_mime_types = ["application/pdf", "image/png", "image/jpeg", "image/webp", "audio/ogg"]
 
 # [storage.buckets.images]
 # public = false

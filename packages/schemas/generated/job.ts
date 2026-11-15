@@ -7,6 +7,12 @@ export interface JobMessage {
   job_id: string;
   source_id: string;
   user_id: string;
-  job_type: "PROCESS_SOURCE" | "FETCH_WHATSAPP_MEDIA" | "PARSE_EMAIL" | "CALENDAR_CREATE" | "CALENDAR_PATCH";
+  job_type:
+    | "PROCESS_SOURCE"
+    | "FETCH_WHATSAPP_MEDIA"
+    | "FETCH_TELEGRAM_FILE"
+    | "PARSE_EMAIL"
+    | "CALENDAR_CREATE"
+    | "CALENDAR_PATCH";
   schema_version: "1.1";
 }
