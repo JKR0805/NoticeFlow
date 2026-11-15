@@ -1,12 +1,7 @@
 import { handleUpdate, type TgDeps } from './handler.js';
 import { parseUpdate } from './parse.js';
 import { loadState, patchState } from './state.js';
-
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    const t = setTimeout(resolve, ms);
-    signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
-  });
+import { sleep } from '../../queue/retry.js';
 
 const MAX_UPDATE_ATTEMPTS = 3;
 

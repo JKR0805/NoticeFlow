@@ -1,4 +1,4 @@
-import { PermanentMediaError, TransientMediaError } from '../whatsapp/graph.js';
+import { PermanentMediaError, TransientMediaError, readCapped } from '../../files/download.js';
 
 /**
  * Minimal Telegram Bot API client. `fetch` is injectable for tests.
@@ -79,22 +79,7 @@ export class TelegramClient {
       if (res.status === 429 || res.status >= 500) throw new TransientMediaError(`Telegram returned ${res.status}`);
       throw new PermanentMediaError('the file is no longer available from Telegram');
     }
-    const declared = Number(res.headers.get('content-length'));
-    if (Number.isFinite(declared) && declared > maxBytes) throw new PermanentMediaError('the file is too large');
-    if (!res.body) throw new TransientMediaError('empty download');
-    const chunks: Buffer[] = [];
-    let total = 0;
-    try {
-      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-        total += chunk.length;
-        if (total > maxBytes) throw new PermanentMediaError('the file is too large');
-        chunks.push(Buffer.from(chunk));
-      }
-    } catch (e) {
-      if (e instanceof PermanentMediaError) throw e;
-      throw new TransientMediaError('the download was interrupted');
-    }
-    return Buffer.concat(chunks);
+    return readCapped(res, maxBytes);
   }
 
   sendMessage(chatId: number, text: string, markup?: Markup) {

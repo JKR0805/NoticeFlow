@@ -12,3 +12,10 @@ export function backoffSeconds(readCount: number, random: () => number = Math.ra
   const exp = Math.min(capSeconds, baseSeconds * 2 ** Math.max(0, readCount - 1));
   return Math.max(1, Math.floor(random() * exp));
 }
+
+/** Wait `ms`, or less if the process is shutting down (the abort signal fires). */
+export const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const t = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
+  });

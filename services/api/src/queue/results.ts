@@ -10,7 +10,7 @@ import type { Db } from '../db/client.js';
 import { insertDraftRecords } from '../modules/records/persist.js';
 import { queueNote, queueOutcomeCard } from '../modules/telegram/notify.js';
 import { archiveMessage, deleteMessage, readMessages, sendMessage, setVisibility, type QueueMessage, type QueueName } from './client.js';
-import { backoffSeconds, decide } from './retry.js';
+import { backoffSeconds, decide, sleep } from './retry.js';
 
 // ajv and ajv-formats are CommonJS with a `default` export; NodeNext types the default import as the module.
 const Ajv2020 = Ajv2020Module as unknown as typeof Ajv2020Module.default;
@@ -148,12 +148,6 @@ export async function handleResultMessage({ db, log, validate, telegramQueue = '
 
   log.info({ jobId: r.job_id, sourceId: r.source_id, status: r.status }, 'extraction result applied');
 }
-
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    const t = setTimeout(resolve, ms);
-    signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
-  });
 
 /** Poll the extraction_results queue until aborted. */
 export async function runResultsConsumer(deps: ResultDeps, signal: AbortSignal, pollMs = 2000): Promise<void> {

@@ -5,6 +5,7 @@ import { deleteMessage, readMessages, type QueueName } from '../../queue/client.
 import { renderCard, sourceRecords } from './cards.js';
 import type { TelegramClient } from './client.js';
 import { loadState } from './state.js';
+import { sleep } from '../../queue/retry.js';
 
 const job = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('card'), source_id: z.string().uuid() }),
@@ -37,12 +38,6 @@ export async function handleOutMessage(d: OutDeps, msgId: string, raw: unknown):
     d.log.warn({ msgId, err: (err as Error).message }, 'telegram send failed; not retrying');
   }
 }
-
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    const t = setTimeout(resolve, ms);
-    signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
-  });
 
 /** Poll telegram_out until aborted. shortcut: ~1 message/second to stay inside Telegram's per-chat limit; fine for one user. */
 export async function runTelegramOutConsumer(d: OutDeps, signal: AbortSignal, pollMs = 2000, pauseMs = 1100): Promise<void> {

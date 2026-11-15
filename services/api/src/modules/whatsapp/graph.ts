@@ -1,13 +1,10 @@
+import { PermanentMediaError, TransientMediaError, readCapped } from '../../files/download.js';
+
 /**
  * Minimal WhatsApp Cloud API media client (Graph API). `fetch` is injectable for tests.
  * The access token is sent only to graph.facebook.com / Meta's media host and never appears in an error
  * message or log. Media URLs are short-lived, so they are used immediately and never stored.
  */
-
-/** The file cannot be obtained and retrying will not help (expired/unknown media, rejected token). */
-export class PermanentMediaError extends Error {}
-/** Temporary trouble (network, 5xx, 429). Safe to retry. */
-export class TransientMediaError extends Error {}
 
 export interface MediaMeta { url: string; mime_type: string | null; sha256: string | null; file_size: number | null }
 
@@ -59,21 +56,6 @@ export class GraphClient {
       throw new TransientMediaError('could not reach WhatsApp');
     }
     if (!res.ok) this.classify(res.status);
-    const declared = Number(res.headers.get('content-length'));
-    if (Number.isFinite(declared) && declared > maxBytes) throw new PermanentMediaError('the file is too large');
-    if (!res.body) throw new TransientMediaError('empty download');
-    const chunks: Buffer[] = [];
-    let total = 0;
-    try {
-      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-        total += chunk.length;
-        if (total > maxBytes) throw new PermanentMediaError('the file is too large');
-        chunks.push(Buffer.from(chunk));
-      }
-    } catch (e) {
-      if (e instanceof PermanentMediaError) throw e;
-      throw new TransientMediaError('the download was interrupted');
-    }
-    return Buffer.concat(chunks);
+    return readCapped(res, maxBytes);
   }
 }

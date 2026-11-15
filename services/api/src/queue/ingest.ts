@@ -4,12 +4,13 @@ import { z } from 'zod';
 import type { Db } from '../db/client.js';
 import { sniffFileType } from '../files/sniff.js';
 import { DEFAULT_QUEUES, type WhatsappQueues } from '../modules/whatsapp/ingest.js';
-import { GraphClient, PermanentMediaError, TransientMediaError } from '../modules/whatsapp/graph.js';
+import { PermanentMediaError, TransientMediaError } from '../files/download.js';
+import type { GraphClient } from '../modules/whatsapp/graph.js';
 import type { TelegramClient } from '../modules/telegram/client.js';
 import { queueOutcomeCard } from '../modules/telegram/notify.js';
 import type { ObjectStore } from '../storage.js';
 import { archiveMessage, deleteMessage, readMessages, sendMessage, setVisibility, type QueueMessage, type QueueName } from './client.js';
-import { backoffSeconds, decide } from './retry.js';
+import { backoffSeconds, decide, sleep } from './retry.js';
 
 const MAX_ATTEMPTS = 5;
 const VISIBILITY_SECONDS = 120;
@@ -131,12 +132,6 @@ export async function handleIngestMessage(deps: IngestDeps, msg: QueueMessage): 
   }
   await deleteMessage(db, queue, msg.msgId);
 }
-
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    const t = setTimeout(resolve, ms);
-    signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
-  });
 
 export async function runIngestConsumer(deps: IngestDeps, signal: AbortSignal, pollMs = 2000): Promise<void> {
   const queue = (deps.queues ?? DEFAULT_QUEUES).ingest;

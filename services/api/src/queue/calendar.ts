@@ -9,7 +9,7 @@ import {
 } from '../modules/calendar/google.js';
 import { EVENT_COLUMNS } from '../modules/calendar/service.js';
 import { archiveMessage, deleteMessage, readMessages, setVisibility, type QueueMessage, type QueueName } from './client.js';
-import { backoffSeconds, decide } from './retry.js';
+import { backoffSeconds, decide, sleep } from './retry.js';
 
 const MAX_ATTEMPTS = 5;
 const VISIBILITY_SECONDS = 120;
@@ -153,12 +153,6 @@ export async function handleCalendarMessage(deps: CalendarDeps, msg: QueueMessag
   }
   await deleteMessage(db, QUEUE, msg.msgId);
 }
-
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    const t = setTimeout(resolve, ms);
-    signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
-  });
 
 export async function runCalendarConsumer(deps: CalendarDeps, signal: AbortSignal, pollMs = 2000): Promise<void> {
   deps.log.info('calendar_actions consumer started');
