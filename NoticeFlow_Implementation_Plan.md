@@ -141,7 +141,7 @@ approves records before any external action.
   Usage                   Private, single-user project; not initially a public service
   Frontend                React + Vite + TypeScript
   Main backend            Node.js + Express + TypeScript
-  AI service              Python worker (FastAPI only for health/admin endpoints)
+  AI service              Python queue worker (no HTTP server; v1.2 removed the unused FastAPI health app)
   Database/Auth/Storage   Supabase
   Queue                   Supabase Queues / PGMQ (two queues, both directions)
   First ingestion         Manual upload (core loop is proven before external channels)
@@ -527,9 +527,6 @@ Do not rely on FastAPI `BackgroundTasks` as the durable queue.
 
   AI worker               Python process          Consumes durable jobs
 
-  AI admin API            FastAPI                 Health and admin
-                                                  re-run endpoints only
-
   Validation (Python)     Pydantic (generated)    Validate extraction
                                                   output
 
@@ -632,7 +629,6 @@ noticeflow/
 │   │       └── server.ts
 │   ├── ai-service/
 │   │   ├── app/
-│   │   │   ├── api/                # FastAPI health/admin
 │   │   │   ├── workers/            # process_source consumer
 │   │   │   ├── document/
 │   │   │   ├── pdf/
@@ -1874,7 +1870,7 @@ data is sent to unreviewed providers.
 
 -   Create the monorepo (pnpm workspaces, uv, justfile).
 -   Configure React/Vite/TypeScript, Node/Express/TypeScript,
-    Python worker + FastAPI health endpoint.
+    Python worker.
 -   Write JSON Schemas and set up TS/Pydantic code generation with a CI
     drift check.
 -   Create Supabase migrations with the v1.1 data model, enums and
@@ -2097,7 +2093,6 @@ GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=
 TOKEN_ENCRYPTION_KEY=           # 32 bytes, base64
 
-AI_SERVICE_URL=http://localhost:8000   # health/admin only
 AI_SERVICE_AUTH_TOKEN=
 
 TELEGRAM_BOT_ENABLED=false
