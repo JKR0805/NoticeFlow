@@ -23,6 +23,7 @@ import { renderCard, whenText } from './cards.js';
 import { TelegramClient } from './client.js';
 import { handleUpdate, type TgDeps } from './handler.js';
 import { parseUpdate } from './parse.js';
+import { runTelegramPoller } from './poll.js';
 import { codeMatches, createPairingCode, loadState, patchState } from './state.js';
 
 const DB_URL = TEST_DB_URL;
@@ -124,6 +125,67 @@ describe.skipIf(!available)('Telegram bot (integration, fake Telegram)', () => {
     await sql`delete from auth.users where id = ${uid}::uuid`.execute(db);
     for (const q of ['ingest_tg_test', 'process_source_tg_test', OUT]) await sql`select pgmq.drop_queue(${q})`.execute(db).catch(() => undefined);
     await close();
+  });
+
+  // ------------------------------------------------------------------ the polling loop
+
+  const until = async (check: () => Promise<boolean>, ms = 5000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) {
+      if (await check()) return true;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    return false;
+  };
+  const poll = (deps: TgDeps = d) => {
+    const ac = new AbortController();
+    const done = runTelegramPoller({ ...deps, maxVoiceSeconds: 300 }, ac.signal, 0, 10);
+    return { stop: async () => { ac.abort(); await done; } };
+  };
+
+  it('the poller handles each update once and saves the offset only after handling it', async () => {
+    await pairOwner();
+    const a = tg.push(textUpdate('Exam on 12/12/2026 at 9 AM'));
+    const b = tg.push(textUpdate('Quiz on 14/12/2026 at 10 AM'));
+    const p = poll();
+    expect(await until(async () => (await loadState(db, uid)).offset === b + 1)).toBe(true);
+    await p.stop();
+    expect((await sources()).map((s) => s.body_text).sort()).toEqual(['Exam on 12/12/2026 at 9 AM', 'Quiz on 14/12/2026 at 10 AM']);
+    expect(replies().filter((r) => r === 'Got it, reading…')).toHaveLength(2);
+    // Updates that were already handled are never asked for again.
+    expect(tg.calls.filter((c) => c.method === 'getUpdates').at(-1)!.params.offset).toBe(b + 1);
+    expect(a).toBeLessThan(b);
+
+    // A second poller run (a restart) does not redo them either.
+    const again = poll();
+    await new Promise((r) => setTimeout(r, 200));
+    await again.stop();
+    expect(await sources()).toHaveLength(2);
+    expect(replies().filter((r) => r === 'Got it, reading…')).toHaveLength(2);
+  });
+
+  it('a failing update is retried with the SAME offset, then skipped after three tries so the loop moves on', async () => {
+    await pairOwner();
+    const a = tg.push(textUpdate('Exam on 12/12/2026'));
+    const b = tg.push(textUpdate('Quiz on 14/12/2026'));
+    // Every ingest fails (the queue does not exist), as if the database were refusing writes.
+    const p = poll({ ...d, queues: { ingest: 'no_such_queue', processSource: 'no_such_queue' } as never });
+    expect(await until(async () => (await loadState(db, uid)).offset === b + 1)).toBe(true);
+    await p.stop();
+    const asked = tg.calls.filter((c) => c.method === 'getUpdates').map((c) => c.params.offset);
+    expect(asked.filter((o) => o === 0 || o === undefined).length + asked.filter((o) => o === a).length).toBeGreaterThanOrEqual(3);
+    expect(await sources()).toEqual([]); // nothing half-saved
+    expect(replies().filter((r) => r === 'Got it, reading…')).toEqual([]);
+  });
+
+  it('an update that cannot be understood is skipped without stopping the loop', async () => {
+    await pairOwner();
+    const bad = tg.push({ message: 'not an object' });
+    const good = tg.push(textUpdate('Exam on 12/12/2026'));
+    const p = poll();
+    expect(await until(async () => (await loadState(db, uid)).offset === good + 1)).toBe(true);
+    await p.stop();
+    expect(bad).toBeLessThan(good);
+    expect(await sources()).toHaveLength(1);
   });
 
   // ------------------------------------------------------------------ pairing
