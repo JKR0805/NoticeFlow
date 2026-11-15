@@ -13,12 +13,12 @@ from pydantic import ValidationError
 from .. import queue as q
 from ..config import Settings, get_settings
 from ..node_client import NodeClient
-from ..pipeline import extract, failure_message, record_run_and_build_result
+from ..pipeline import extract, failure_message, record_run_and_build_result, record_spend
 from ..providers.base import ExtractionProvider, QuotaExhausted
 from ..errors import PermanentFailure
 from ..providers.cloudflare import CloudflareProvider
 from ..providers.stub import StubProvider
-from ..retry import backoff_seconds, decide
+from ..retry import decide, retry_delay
 from ..schemas_generated.job import JobMessage
 
 log = logging.getLogger("noticeflow.worker")
@@ -76,15 +76,18 @@ def handle_message(
     except PermanentFailure as err:
         # Retrying cannot help: fail now so the user sees the reason and can act.
         log.warning("job %s failed permanently: %s", job.job_id, err)
+        record_spend(conn, job, provider, "permanent_failure")
         with conn.transaction():
             q.send(conn, OUT_QUEUE, failure_message(job, "failed", str(err)))
             q.delete(conn, IN_QUEUE, msg.msg_id)
     except QuotaExhausted as quota:
+        record_spend(conn, job, provider, "quota")
         with conn.transaction():
             q.send(conn, OUT_QUEUE, failure_message(job, "waiting_quota", "provider quota exhausted", quota.retry_after_seconds))
             q.delete(conn, IN_QUEUE, msg.msg_id)
     except Exception as err:  # noqa: BLE001 - any failure is retried with backoff
-        delay = backoff_seconds(msg.read_ct)
+        record_spend(conn, job, provider, type(err).__name__)
+        delay = retry_delay(err, msg.read_ct)
         log.warning("job %s failed (attempt %d): %s; retry in %ss", job.job_id, msg.read_ct, err, delay)
         q.set_vt(conn, IN_QUEUE, msg.msg_id, delay)
 

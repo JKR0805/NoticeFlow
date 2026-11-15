@@ -41,6 +41,15 @@ def looks_elided(text: str) -> bool:
     return re.search(r"[\[,{]\s*(\.\.\.|\u2026)\s*[\]},\n]", text) is not None
 
 
+# shortcut: a timed-out call returns no usage, but Cloudflare usually finishes (and bills) it anyway. Count a flat
+# estimate so the daily budget guard sees it; replace with the real figure if Cloudflare ever reports it on timeout.
+TIMEOUT_NEURONS = 300
+
+
+def new_usage() -> dict[str, Any]:
+    return {"requests": 0, "neurons": 0.0, "prompt_tokens": 0, "completion_tokens": 0, "pages": 0, "repairs": 0, "latency_ms": 0}
+
+
 class CloudflareProvider:
     name = "cloudflare"
 
@@ -71,6 +80,10 @@ class CloudflareProvider:
         # A dense page on the 24B vision model takes ~160 s (it timed out at 120 s in live use). Keep this under the
         # queue visibility timeout (config.visibility_seconds) or a slow job would be handed to a second worker.
         self._http = client or httpx.Client(timeout=httpx.Timeout(280.0, connect=10.0))
+        self.usage = new_usage()  # what the current job has spent so far, INCLUDING calls that failed
+
+    def begin_job(self) -> None:
+        self.usage = new_usage()
 
     # ------------------------------------------------------------------ HTTP
 
@@ -80,6 +93,9 @@ class CloudflareProvider:
         try:
             resp = self._http.post(url, headers={"Authorization": f"Bearer {self._token}"}, json=body)
         except httpx.HTTPError as err:
+            if isinstance(err, httpx.TimeoutException):
+                self.usage["requests"] += 1
+                self.usage["neurons"] += TIMEOUT_NEURONS
             raise ProviderError(f"Cloudflare request failed: {type(err).__name__}") from None  # no URL/headers in the message
 
         if resp.status_code == 429:
@@ -106,11 +122,14 @@ class CloudflareProvider:
         content = [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}]
         return {"messages": [{"role": "user", "content": content}], "max_tokens": self._max_tokens, "temperature": 0}
 
-    def _run(self, prompt: str, image_bytes: bytes | None) -> tuple[str, dict[str, Any]]:
+    def _run(self, prompt: str, image_bytes: bytes | None) -> str:
         """Pages with an image go to the vision model; text-only requests go to the text model.
-        (A vision model given no image degenerated and hallucinated extra pages in live testing.)"""
+        (A vision model given no image degenerated and hallucinated extra pages in live testing.)
+        The call's cost is added to self.usage BEFORE any check below can reject the answer."""
         body = self._body(prompt, image_bytes)
         result, _ = self._post(self.model if image_bytes is not None else self.text_model, body)
+        usage = result.get("usage") or {}
+        self._add_usage(self.usage, usage)
         text = result.get("response")
         if isinstance(text, (dict, list)):
             text = json.dumps(text)  # some models return already-parsed JSON instead of a string
@@ -122,11 +141,10 @@ class CloudflareProvider:
                 text = None
         if not isinstance(text, str):
             raise ModelOutputError(f"Cloudflare result has no text response (keys: {sorted(result)[:6]})")
-        usage = result.get("usage") or {}
         # Output cut off at the token limit: the record list is incomplete, and a partial timetable must never look complete.
         if int(usage.get("completion_tokens") or 0) >= body["max_tokens"]:
             raise PermanentFailure(INCOMPLETE)
-        return text, usage
+        return text
 
     # ----------------------------------------------------------- transcription
 
@@ -134,6 +152,7 @@ class CloudflareProvider:
         """Speech to text for a voice note. shortcut: Cloudflare does not report Neurons for Whisper here, so the
         daily budget guard undercounts voice use; add an estimate per audio minute if voice volume grows."""
         result, usage = self._post(self.speech_model, {"audio": base64.b64encode(audio).decode("ascii")})
+        self._add_usage(self.usage, usage or result.get("usage") or {})
         text = result.get("text")
         if not isinstance(text, str):
             raise ModelOutputError("Cloudflare transcription returned no text")
@@ -143,7 +162,7 @@ class CloudflareProvider:
 
     def extract(self, pages: list[PageInput], schema: dict[str, Any], instructions: str) -> ProviderResult:
         records: list[dict[str, Any]] = []
-        usage = {"requests": 0, "neurons": 0.0, "prompt_tokens": 0, "completion_tokens": 0, "pages": 0, "repairs": 0, "latency_ms": 0}
+        usage = self.usage  # shared with begin_job(): the pipeline resets it per job and reads it after a failure too
         raw_outputs: list[dict[str, Any]] = []
 
         for page in pages:
@@ -151,8 +170,7 @@ class CloudflareProvider:
                 continue  # nothing to send
             started = time.monotonic()
             prompt = build_prompt(page.page_number, page.native_text, page.ocr_text, page.note)
-            text, u = self._run(prompt, page.image_png)
-            self._add_usage(usage, u)
+            text = self._run(prompt, page.image_png)
             if looks_elided(text):
                 raise PermanentFailure(INCOMPLETE)
             try:
@@ -162,8 +180,7 @@ class CloudflareProvider:
                 # reformat: if it comes back empty, the page was NOT read, which must not be reported as "nothing found".
                 usage["repairs"] += 1
                 first = text
-                text, u = self._run(build_repair_prompt(text, str(err)), None)
-                self._add_usage(usage, u)
+                text = self._run(build_repair_prompt(text, str(err)), None)
                 try:
                     page_records = validate_records(parse_model_output(text), page.page_number, self._tz, page.attachment_id)
                 except ModelOutputError:

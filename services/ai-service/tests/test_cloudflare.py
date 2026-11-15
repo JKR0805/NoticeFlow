@@ -249,3 +249,54 @@ def test_the_http_timeout_fits_a_dense_page_and_stays_inside_the_queue_visibilit
     assert p._http.timeout.read >= 240  # the 24B vision model needs ~160 s for a dense timetable
     vis = Settings.model_fields["visibility_seconds"].default
     assert vis >= 2 * p._http.timeout.read  # one call plus its repair retry must finish before the message reappears
+
+
+# ---- spend is tracked on the provider, including calls that FAILED (the budget guard depends on it)
+
+def test_a_cut_off_answer_still_counts_its_neurons():
+    def handler(req):
+        return httpx.Response(200, json={"success": True, "errors": [], "result": {
+            "response": json.dumps(GOOD), "usage": {"completion_tokens": 300, "prompt_tokens": 100, "neurons": 480.0}}})
+
+    p = provider(handler, max_tokens=300)
+    with pytest.raises(PermanentFailure):
+        p.extract(PAGE, {}, "")
+    assert p.usage["neurons"] == 480.0 and p.usage["requests"] == 1
+
+
+def test_a_timeout_is_counted_with_an_estimate_because_cloudflare_usually_finishes_the_call():
+    from app.providers.cloudflare import TIMEOUT_NEURONS
+
+    def handler(req):
+        raise httpx.ReadTimeout("slow", request=req)
+
+    p = provider(handler)
+    with pytest.raises(ProviderError):
+        p.extract(PAGE, {}, "")
+    assert p.usage["neurons"] == TIMEOUT_NEURONS and p.usage["requests"] == 1
+
+
+def test_a_refused_connection_costs_nothing():
+    def handler(req):
+        raise httpx.ConnectError("no route", request=req)
+
+    p = provider(handler)
+    with pytest.raises(ProviderError):
+        p.extract(PAGE, {}, "")
+    assert p.usage["neurons"] == 0 and p.usage["requests"] == 0
+
+
+def test_begin_job_starts_a_fresh_tally_and_extract_returns_the_same_one():
+    p = provider(lambda req: ok(json.dumps(GOOD), neurons=7.0))
+    p.begin_job()
+    res = p.extract(PAGE, {}, "")
+    assert res.usage is p.usage and p.usage["neurons"] == 7.0
+    p.begin_job()
+    assert p.usage["neurons"] == 0 and p.usage["requests"] == 0
+
+
+def test_transcription_cost_is_added_to_the_same_tally():
+    p = provider(lambda req: httpx.Response(200, json={"success": True, "errors": [], "result": {"text": "hi"}, "usage": {"neurons": 11.0}}))
+    p.begin_job()
+    assert p.transcribe(b"OggS")[0] == "hi"
+    assert p.usage["neurons"] == 11.0 and p.usage["requests"] == 1

@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 from .config import Settings
 from .errors import PermanentFailure
 from .document import MAX_NOTE_CHARS, page_from_text, page_from_transcript, pages_from_file
+from .extraction.prompt import PROMPT_VERSION
 from .node_client import NodeClient
 from .postprocess import apply_date_resolution
 from .providers.base import ExtractionProvider, PageInput, ProviderResult, QuotaExhausted, seconds_to_utc_midnight
@@ -53,6 +54,7 @@ def extract(
 ) -> Extraction:
     """Network/model work. Run this OUTSIDE a database transaction."""
     check_budget(conn, provider)  # cheap DB check before any download or model call
+    provider.begin_job()  # start counting this job's spend (failed calls included)
 
     rows = conn.execute(
         "select id from attachments where source_id = %s and user_id = %s order by created_at",
@@ -60,16 +62,16 @@ def extract(
     ).fetchall()
 
     pages: list[PageInput] = []
-    speech_usage: list[dict[str, Any]] = []  # transcription calls, added to the run's usage below
+    transcriptions = 0
     for (attachment_id,) in rows:
         fetched = node.fetch_attachment(str(attachment_id))
         remaining = settings.max_ai_pages - len(pages)
         if remaining < 1:
             raise PermanentFailure(f"too many pages (limit {settings.max_ai_pages})")
         if fetched.mime_type.startswith("audio/"):  # a voice note: speech to text, then the normal text path
-            transcript, u = provider.transcribe(fetched.data)
+            transcript, _ = provider.transcribe(fetched.data)  # its cost is counted by the provider itself
             pages.append(page_from_transcript(transcript, str(attachment_id)))
-            speech_usage.append(u)
+            transcriptions += 1
             continue
         # Page numbers are per attachment so evidence cites the real PDF page.
         pages.extend(
@@ -101,10 +103,7 @@ def extract(
     anchor, anchor_type = (src[1], "original_sent_at") if src[1] is not None else (src[0], "received_at")
 
     result = provider.extract(pages, NoticeRecordDraft.model_json_schema(), INSTRUCTIONS)
-    for u in speech_usage:
-        result.usage["requests"] = result.usage.get("requests", 0) + 1
-        result.usage["neurons"] = float(result.usage.get("neurons") or 0) + float(u.get("neurons") or 0)
-    result.usage["transcriptions"] = len(speech_usage)
+    result.usage["transcriptions"] = transcriptions
     resolved = [
         apply_date_resolution(r, anchor, anchor_type, settings.default_timezone, settings.date_order)
         for r in result.records
@@ -112,6 +111,36 @@ def extract(
     # Validate before anything leaves the worker; an invalid record fails the job rather than being sent.
     records = [NoticeRecordDraft.model_validate(r) for r in resolved]
     return Extraction(provider_result=result, records=records)
+
+
+def models_used(provider: ExtractionProvider, result: ProviderResult) -> str:
+    """The models that actually read this job: per page (vision or text), plus the speech model for voice notes."""
+    raw = result.raw_output if isinstance(result.raw_output, dict) else {}
+    names = {p["model"] for p in raw.get("pages", []) if isinstance(p, dict) and p.get("model")}
+    if result.usage.get("transcriptions"):
+        names.add(getattr(provider, "speech_model", "speech"))
+    return ", ".join(sorted(names)) or provider.model
+
+
+def record_spend(conn: psycopg.Connection, job: JobMessage, provider: ExtractionProvider, error_type: str) -> None:
+    """Count what a FAILED attempt already cost. The daily budget guard sums model_usage, so a call that was
+    paid for but rejected (cut off, timed out, retried) must be in there too. Never raises: it must not hide
+    the failure it is recording."""
+    u = getattr(provider, "usage", None) or {}
+    if not (u.get("neurons") or u.get("requests")):
+        return
+    try:
+        conn.execute(
+            """insert into model_usage
+                 (user_id, provider, model, requests, tokens_in, tokens_out, neurons, pages, latency_ms, error_type)
+               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (
+                str(job.user_id), provider.name, provider.model, u.get("requests", 0) or 1, u.get("prompt_tokens"),
+                u.get("completion_tokens"), u.get("neurons"), u.get("pages"), u.get("latency_ms"), error_type,
+            ),
+        )
+    except psycopg.Error:
+        pass
 
 
 def record_run_and_build_result(
@@ -123,8 +152,8 @@ def record_run_and_build_result(
              (user_id, source_id, job_id, provider, model, prompt_version, schema_version, raw_output, metrics, status)
            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'complete') returning id""",
         (
-            str(job.user_id), str(job.source_id), str(job.job_id), provider.name, provider.model,
-            "m1-stub", SCHEMA_VERSION, Jsonb(ex.provider_result.raw_output), Jsonb(ex.provider_result.usage),
+            str(job.user_id), str(job.source_id), str(job.job_id), provider.name, models_used(provider, ex.provider_result),
+            PROMPT_VERSION, SCHEMA_VERSION, Jsonb(ex.provider_result.raw_output), Jsonb(ex.provider_result.usage),
         ),
     ).fetchone()
     assert row is not None
@@ -134,7 +163,7 @@ def record_run_and_build_result(
              (user_id, run_id, provider, model, requests, tokens_in, tokens_out, neurons, pages, latency_ms)
            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
         (
-            str(job.user_id), row[0], provider.name, provider.model, u.get("requests", 0) or 1,
+            str(job.user_id), row[0], provider.name, models_used(provider, ex.provider_result), u.get("requests", 0) or 1,
             u.get("prompt_tokens"), u.get("completion_tokens"), u.get("neurons"), u.get("pages"), u.get("latency_ms"),
         ),
     )

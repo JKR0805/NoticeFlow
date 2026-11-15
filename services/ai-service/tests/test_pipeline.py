@@ -92,14 +92,22 @@ class _SpyProvider:
         self.transcript = transcript
         self.pages = None
         self.transcribed = 0
+        self.usage = {}
 
-    def transcribe(self, audio):
+    def begin_job(self):
+        self.usage = {"requests": 0, "neurons": 0.0}
+
+    def transcribe(self, audio):  # like the real provider, it counts its own spend
         self.transcribed += 1
-        return self.transcript, {"neurons": 5}
+        self.usage["requests"] += 1
+        self.usage["neurons"] += 5
+        return self.transcript, {}
 
     def extract(self, pages, schema, instructions):
         self.pages = pages
-        return ProviderResult(records=[], usage={"requests": 1, "neurons": 2.0}, raw_output={})
+        self.usage["requests"] += 1
+        self.usage["neurons"] += 2.0
+        return ProviderResult(records=[], usage=self.usage, raw_output={"pages": [{"model": "spy-vision"}]})
 
 
 _SETTINGS = SimpleNamespace(max_ai_pages=10, pdf_vision="always", ocr_enabled=False, default_timezone="Asia/Kolkata", date_order="DMY")
@@ -159,3 +167,74 @@ def test_a_text_only_message_is_still_the_document_not_a_note():
     _run([], "audio/ogg", provider, body_text="Viva tomorrow at 10 AM")
     (page,) = provider.pages
     assert page.native_text == "Viva tomorrow at 10 AM" and page.note is None
+
+
+# ---- the run records what was really used, and failed attempts are counted
+
+from app.extraction.prompt import PROMPT_VERSION  # noqa: E402
+from app.pipeline import models_used, record_run_and_build_result, record_spend  # noqa: E402
+
+
+class _RecConn:
+    """Captures inserts; returns an id for the extraction_runs row."""
+
+    def __init__(self):
+        self.calls = []
+
+    def execute(self, sql, params=None):
+        self.calls.append((" ".join(sql.split()), params))
+        return _Cur([(str(uuid.uuid4()),)])
+
+
+def test_models_used_lists_the_page_models_and_the_speech_model():
+    provider = _SpyProvider()
+    result = ProviderResult(records=[], usage={"transcriptions": 1}, raw_output={"pages": [{"model": "vision-a"}, {"model": "text-b"}, {"model": "vision-a"}]})
+    provider.speech_model = "whisper-x"
+    assert models_used(provider, result) == "text-b, vision-a, whisper-x"
+    assert models_used(provider, ProviderResult(records=[], usage={}, raw_output=None)) == "spy-0"  # nothing recorded: the provider's default
+
+
+def test_a_run_is_stored_with_the_real_prompt_version_and_models():
+    conn, provider = _RecConn(), _SpyProvider()
+    provider.speech_model = "whisper-x"
+    ex = _run(["att-1"], "audio/ogg", provider)
+    record_run_and_build_result(conn, make_job(), provider, ex)
+    run_sql, run_params = conn.calls[0]
+    assert "insert into extraction_runs" in run_sql
+    assert PROMPT_VERSION in run_params and "m1-stub" not in run_params
+    assert "spy-vision, whisper-x" in run_params  # the models that really read this voice note
+    usage_params = conn.calls[1][1]
+    assert "spy-vision, whisper-x" in usage_params  # model_usage carries the same label
+
+
+def test_a_failed_attempt_that_already_spent_neurons_is_recorded():
+    conn, provider = _RecConn(), _SpyProvider()
+    provider.begin_job()
+    provider.usage["neurons"] = 480.0
+    provider.usage["requests"] = 1
+    record_spend(conn, make_job(), provider, "permanent_failure")
+    sql, params = conn.calls[0]
+    assert "insert into model_usage" in sql and "error_type" in sql
+    assert 480.0 in params and "permanent_failure" in params
+
+
+def test_nothing_is_recorded_for_a_failure_that_cost_nothing():
+    conn, provider = _RecConn(), _SpyProvider()
+    provider.begin_job()  # no requests made
+    record_spend(conn, make_job(), provider, "x")
+    assert conn.calls == []
+    record_spend(conn, make_job(), StubProvider(), "x")  # the stub never spends
+    assert conn.calls == []
+
+
+def test_recording_spend_never_hides_the_failure_it_reports():
+    import psycopg
+
+    class Boom:
+        def execute(self, *a, **k):
+            raise psycopg.OperationalError("db down")
+
+    provider = _SpyProvider()
+    provider.begin_job()
+    provider.usage["neurons"] = 5.0
+    record_spend(Boom(), make_job(), provider, "x")  # must not raise

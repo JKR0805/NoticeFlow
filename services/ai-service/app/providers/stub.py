@@ -14,6 +14,10 @@ class StubProvider:
 
     def __init__(self, emit_sample: bool = False):
         self._emit_sample = emit_sample
+        self.usage: dict[str, Any] = {}  # the stub spends nothing
+
+    def begin_job(self) -> None:
+        pass
 
     def transcribe(self, audio: bytes) -> tuple[str, dict[str, Any]]:
         return "stub transcript", {}
