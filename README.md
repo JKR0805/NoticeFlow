@@ -25,14 +25,15 @@ it to the calendar are separate decisions.
 - **WhatsApp:** a receive-only Cloud API adapter exists but is **switched off**; Meta disabled the business
   account. See [docs/whatsapp.md](docs/whatsapp.md).
 
-## What's next
+## Telegram
 
-- **Telegram bot** (planned, [plan §8A](NoticeFlow_Implementation_Plan.md)): send or forward text, photos,
-  PDFs and voice notes to a private bot. It replies with the extracted records and Approve / Add to Calendar
-  buttons, answers questions about your own records ("what's due this week?"), keeps a to-do list
-  (done, snooze, undo) and sends reminders and a daily digest. The model only interprets messages: answers
-  come from your data, and approvals always need a button press.
-- **Email forwarding**, then change detection for revised timetables.
+A private Telegram bot ([docs/telegram.md](docs/telegram.md), plan §8A) takes text, photos, PDFs and voice notes, replies
+with what it found, and offers Approve / Reject buttons, then a separate "Add to Google Calendar" button. Nothing is
+approved or added until you press a button. It uses long polling, so it needs no public URL. It is built and tested against
+a fake Telegram; pair it with your own bot token to use it.
+
+Next: an assistant that answers questions about your own records and keeps a to-do list with reminders and a daily digest,
+then email forwarding and change detection for revised timetables.
 
 ## Layout
 

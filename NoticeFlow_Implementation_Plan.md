@@ -344,7 +344,7 @@ not create many microservices.
 ``` text
 INPUTS
   Manual upload (dashboard)
-  Telegram bot  (secret-token webhook + paired owner; replies via outbound queue, §8A)
+  Telegram bot  (long polling + paired owner; replies via the telegram_out queue, §8A)
   WhatsApp Business Cloud API  (signature + sender allowlist; DISABLED, §8)
   Email forwarding via Cloudflare Email Worker (HMAC + sender allowlist)
   Gmail later
@@ -615,7 +615,7 @@ noticeflow/
 │   │       │   ├── sources/
 │   │       │   ├── uploads/
 │   │       │   ├── whatsapp/        (built; disabled)
-│   │       │   ├── telegram/        (v1.2: webhook, pairing, outbound, assistant, reminders)
+│   │       │   ├── telegram/        (v1.2: polling, pairing, cards, outbound, assistant, reminders)
 │   │       │   ├── email/
 │   │       │   ├── files/
 │   │       │   ├── jobs/
@@ -1086,26 +1086,26 @@ never writes facts into a reply (see 8A.6).
 
 ### 8A.1 Setup and pairing
 
-1.  Create a bot with **@BotFather**. Keep the bot token secret: it is full control of the bot.
-2.  `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (random, 32+ chars) and `TELEGRAM_BOT_ENABLED=true` in `.env`.
-3.  On startup (or from Settings) Node calls `setWebhook` with the public HTTPS URL
-    `https://<api-host>/webhooks/telegram`, `secret_token=TELEGRAM_WEBHOOK_SECRET`,
-    `allowed_updates=["message","callback_query"]` and `drop_pending_updates` on first setup.
-4.  **Pairing:** Settings → Telegram shows a one-time link `https://t.me/<bot>?start=<code>` (random, single use,
-    expires in 10 minutes, stored hashed). `/start <code>` binds that Telegram **user id** and private **chat id**
-    to the NoticeFlow user in `integrations`. Unpairing deletes the binding. Only one paired chat.
-5.  Group chats, channels and inline mode are not used. The bot ignores every update that is not from the paired
-    user in a private chat. Unpaired senders get one fixed reply ("This is a private bot.") at most once a day per
-    sender, and nothing they send is stored beyond a counter.
+1.  Create a bot with **@BotFather**. The bot token is full control of the bot: keep it secret and never log it (it is
+    part of every Bot API URL).
+2.  `.env`: `TELEGRAM_BOT_ENABLED=true`, `TELEGRAM_BOT_TOKEN`, optional `TELEGRAM_MAX_VOICE_SECONDS`.
+3.  **Pairing:** Settings → Telegram creates a one-time link `https://t.me/<bot>?start=<code>` (16 random bytes,
+    stored only as a SHA-256 hash with a 10-minute expiry in `integrations.config`). `/start <code>` binds the Telegram
+    **user id** and private **chat id**, and consumes the code. Unpairing removes the binding. One paired chat only.
+4.  Only the paired user in a private chat is served. Everyone else is ignored: no reply, nothing stored. Groups,
+    channels and inline mode are not used.
 
-### 8A.2 Webhook
+### 8A.2 Receiving updates (long polling)
 
--   `POST /webhooks/telegram`. Reject (401) unless the `X-Telegram-Bot-Api-Secret-Token` header matches,
-    compared in constant time, **before** parsing.
--   Dedup on `update_id` in `inbound_events` (`channel='telegram'`); redelivery is a no-op.
--   In **one transaction**: receipt + `source_items` (for intake) or a `chat_turns` row (for conversation) +
-    the next queue message. Then return 200. The webhook never calls Telegram, downloads files or calls AI;
-    replies go out through the outbound queue (8A.7).
+-   **Decision (v1.2 build):** the bot uses `getUpdates` long polling, not a webhook. No public URL, tunnel, webhook
+    secret or `setWebhook` is needed, so it works from a laptop and survives restarts without address changes. A
+    webhook remains the better choice once the API has a stable public host; the intake code is the same.
+-   A poller loop in the API process (like the other consumers) calls `getUpdates(offset, timeout=25)`; the offset is
+    persisted in `integrations.config` and advances only after an update has been handled. A crash can re-handle at most
+    one update, and the `(channel, update_id)` receipt in `inbound_events` makes that a no-op. A poison update is
+    skipped after three attempts. Only one process may poll a bot at a time (a second gets HTTP 409 and backs off).
+-   Handling an update is one transaction: receipt + `source_items` + job + queue message. Polling never downloads
+    files or calls AI; `FETCH_TELEGRAM_FILE` jobs are downloaded by the `ingest` consumer.
 
 ### 8A.3 What the bot accepts
 
@@ -1116,7 +1116,7 @@ never writes facts into a reply (see 8A.6).
   Photo                         Notice. Largest size from `getFile`; identified by content; normal pipeline
   Document (PDF, PNG/JPEG/WEBP) Notice. Other document types stored as `unsupported`
   Voice note / audio            Transcribed (8A.5), then routed like text; forwarded voice is always a notice
-  Caption on photo/document     Read **as part of the notice** (unlike WhatsApp captions today)
+  Caption on photo/document     Passed to extraction as a **note** on the file's first page (v1.2 build; also WhatsApp)
   Stickers, video, location...  Stored as `unsupported`; the bot says so
 
 Files are fetched by the Node `ingest` consumer (`FETCH_TELEGRAM_FILE` job) with `getFile`; the Bot API's cloud
@@ -1176,7 +1176,8 @@ Order of precedence (deterministic first, model last):
 
 ### 8A.7 Talking back: outbound messages
 
--   All bot messages go through an `outbound_messages` queue consumed by Node (`sendMessage`, `editMessageText`,
+-   Messages that follow an extraction result go through the `telegram_out` queue (enqueued in the same transaction as the
+    result); direct replies to a message or button are sent immediately. The queue is consumed by Node (`sendMessage`, `editMessageText`,
     `answerCallbackQuery`). Respect Telegram's limits (about one message per second per chat; 4096 characters
     per message: split long lists; HTML parse mode with escaping).
 -   Sends are **at most once**: a row moves `queued → sending → sent | failed`; a timeout after sending is
@@ -1206,32 +1207,35 @@ Order of precedence (deterministic first, model last):
 -   The dashboard shows the same task state (Overview: open items; filters for done/snoozed), so chat and
     dashboard are two views of one list.
 
-### 8A.9 Data model additions
+### 8A.9 Data model (as built for M6; M7 additions marked)
 
-  Table / change                   Purpose
-  -------------------------------- ---------------------------------------------------------------------
-  `integrations` (telegram row)    Paired Telegram user id + chat id, paired_at; no tokens
-  `telegram_link_codes`            Hashed one-time pairing codes with expiry
-  `chat_turns`                     Conversation turns (direction, text or transcript, intent JSON,
-                                   record ids shown); 30-day retention
-  `chat_actions`                   Server-side meaning of each inline button; single use; expiry
-  `outbound_messages`              Queued/sent bot messages with Telegram message ids and status
-  `reminders`                      Scheduled reminders per record; status `pending → sent | cancelled`
-  `user_preferences`               Digest time, reminder offsets, quiet hours, digest on/off
-  `notice_records` columns         `task_status`, `snoozed_until`, `completed_at`
-  `source_type` enum               + `telegram`; `source_items.transcribed`
-  `approvals.channel`              `dashboard` or `telegram`
-  Queues                           + `assistant` (Node → Python: intent/transcription),
-                                   `assistant_results` (Python → Node), `outbound_messages`
+  Item                              Purpose
+  --------------------------------- ----------------------------------------------------------------------------
+  `integrations` row, kind `telegram`  `config` jsonb: paired `telegram_user_id`, `chat_id`, `paired_at`, hashed
+                                    `pairing` code + expiry, polling `offset`. No secrets.
+  `source_type` enum                + `telegram`
+  Queue `telegram_out`              Bot messages that follow an extraction result (at most once)
+  Storage                           `audio/ogg` allowed for voice notes; uploads still reject audio
+  Callback data                     `<verb>:<source id>` (at most 64 bytes); no `chat_actions` table. Approvals record
+                                    `note = 'telegram'`
+  M7: `notice_records` columns      `task_status` (`open|done|dismissed|snoozed`), `snoozed_until`, `completed_at`
+  M7: `reminder_log`                `(record_id, fire_at)` unique: the sent marker; reminders are computed from records
+                                    each minute (a changed date is a new `fire_at`)
+  M7: settings                      Digest time, quiet hours and reminder offsets in the same `integrations.config`
+  M7: queues                        `assistant` (Node to Python: intent), `assistant_results`
 
-The `ai_worker` role still cannot read records: Python returns intents and transcripts only; Node executes.
+Dropped from the first design as unnecessary machinery: `telegram_link_codes`, `user_preferences`, `chat_actions`,
+`chat_turns` (last-shown record ids go in `integrations.config`), `outbound_messages` with a status machine,
+`reminders` table, `approvals.channel`.
+
+The `ai_worker` role still cannot read records: Python returns transcripts and intents only; Node executes.
 
 ### 8A.10 Security and privacy notes
 
 -   Bot chats are **not end-to-end encrypted**: messages pass through Telegram's servers. The privacy
     policy must say so, and the bot is not suitable for sensitive personal documents.
--   Secrets: `TELEGRAM_BOT_TOKEN` (never logged; download URLs contain it), `TELEGRAM_WEBHOOK_SECRET`.
-    Rotating the token via BotFather requires re-running `setWebhook`.
+-   Secret: `TELEGRAM_BOT_TOKEN` (never logged; Bot API and file-download URLs contain it).
+    Rotating the token via BotFather means updating `TELEGRAM_BOT_TOKEN` and restarting the API.
 -   Review Telegram's Bot Platform terms before relying on it; keep the bot private (no public listing).
 
 ### 8A.11 Environment variables
@@ -1239,7 +1243,6 @@ The `ai_worker` role still cannot read records: Python returns intents and trans
 ``` dotenv
 TELEGRAM_BOT_ENABLED=false
 TELEGRAM_BOT_TOKEN=
-TELEGRAM_WEBHOOK_SECRET=        # 32+ random chars; sent by Telegram in X-Telegram-Bot-Api-Secret-Token
 TELEGRAM_MAX_VOICE_SECONDS=300
 ```
 
@@ -1959,12 +1962,12 @@ account at the first live test (§8). Switched off.
 
 ### Milestone 6 --- Telegram intake
 
--   Bot setup, `setWebhook` with secret token, pairing via one-time code.
--   Webhook: secret check before parsing, `update_id` dedup, receipt +
-    source + job in one transaction.
+-   Bot setup, long-polling loop with a persisted offset, pairing via a
+    one-time code.
+-   Updates: `update_id` dedup, receipt + source + job in one transaction.
 -   Text, forwarded text, photo, document and caption intake through the
     existing pipeline; `FETCH_TELEGRAM_FILE` in the `ingest` consumer.
--   Voice notes: Whisper transcription in the worker, "I heard: ..." echo.
+-   Voice notes: Whisper transcription in the worker (the "I heard: ..." echo comes with the M7 assistant).
 -   Outbound queue: receipt message and the extraction-result card with
     Approve / Reject / Calendar buttons (separate approvals,
     `channel='telegram'`).
@@ -1973,6 +1976,13 @@ account at the first live test (§8). Switched off.
 **Exit:** a photo, PDF, text and voice note sent to the bot each become
 reviewable records; approving from the card is recorded exactly like the
 dashboard; redelivery creates nothing new; unpaired senders are ignored.
+
+**Status:** built and tested against a fake Telegram (28 API integration
+tests, 10 worker tests, safety rules mutation-checked); not yet run against
+the real bot, which needs the user's BotFather token. Differences from the
+list above: long polling instead of a webhook; the "I heard: ..." voice
+echo moves to M7 with the assistant; captions are read as a note on the file's first page.
+See `docs/telegram.md`.
 
 ### Milestone 7 --- Telegram assistant and living to-do list
 
@@ -2092,7 +2102,6 @@ AI_SERVICE_AUTH_TOKEN=
 
 TELEGRAM_BOT_ENABLED=false
 TELEGRAM_BOT_TOKEN=
-TELEGRAM_WEBHOOK_SECRET=
 TELEGRAM_MAX_VOICE_SECONDS=300
 ```
 
@@ -2273,8 +2282,8 @@ pricing change.
 
 ### Telegram
 
--   [Telegram Bot API](https://core.telegram.org/bots/api) --- webhooks
-    (`setWebhook`, `secret_token`), `getFile` (20 MB limit), messages,
+-   [Telegram Bot API](https://core.telegram.org/bots/api) --- `getUpdates`
+    long polling, `getFile` (20 MB limit), messages,
     inline keyboards and callback queries.
 -   [Bots: features](https://core.telegram.org/bots/features) and
     [Bots FAQ, including rate limits](https://core.telegram.org/bots/faq).

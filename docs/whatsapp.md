@@ -81,7 +81,7 @@ What exists in `services/api/src/modules/whatsapp` and `src/queue/ingest.ts`, in
 - **Unknown senders** are quarantined: no body stored, media never fetched, listed in Settings with an Allow button.
 - **Media** is downloaded afterwards by the `ingest` queue consumer: capped download, checksum check, type
   identified from content (PDF/PNG/JPEG/WEBP only), exact duplicates marked "Duplicate".
-- **Text messages** are extracted directly; captions on images/PDFs are stored but not read by extraction.
+- **Text messages** are extracted directly; captions on images/PDFs are passed to extraction as a note on the file (same as Telegram).
 - **Date anchor:** "tomorrow" in a forward is resolved against when Meta received it.
 
 ## Full setup, if Meta ever approves this use
