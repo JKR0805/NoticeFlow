@@ -196,6 +196,71 @@ def text_pdf(path: Path, pages: list[list[str]], fontsize: int = 11) -> None:
     doc.save(path)
 
 
+# Dates as COLUMNS and branches as ROWS, with stacked electives, "---" for no exam and photo-style skew: the layout
+# real university timetables use (the 11B vision model gave up on one; see CLAUDE.md). All subjects are invented.
+TRANSPOSED_DATES = ["3rd December 2026", "5th December 2026", "8th December 2026", "10th December 2026", "12th December 2026"]
+TRANSPOSED = {
+    "MECH": [["Thermodynamics"], ["Fluid Mechanics"], ["Machine Design"], ["Robotics", "Composite Materials"], []],
+    "CIVIL": [["Structural Analysis"], ["Surveying"], ["Geotechnical Engineering"], ["Open Elective-I"], []],
+    "CSE-A": [["Compiler Design"], ["Computer Networks"], ["Cloud Computing"], ["Deep Learning", "Blockchain"], ["Software Testing"]],
+    "EEE": [["Power Systems"], ["Control Systems"], ["Electric Drives"], ["Open Elective-I"], []],
+    "CSE-B": [["Compiler Design"], ["Computer Networks"], ["Big Data Analytics"], ["Open Elective-I"], ["Software Testing"]],
+}
+
+
+def transposed_timetable(path: Path) -> None:
+    import datetime as dt
+
+    font = ImageFont.load_default(size=22)
+    small = ImageFont.load_default(size=18)
+    first, colw, rowh, headh = 150, 270, 120, 96
+    width = first + colw * len(TRANSPOSED_DATES) + 40
+    img = Image.new("RGB", (width, 80 + headh + rowh * len(TRANSPOSED) + 60), "white")
+    d = ImageDraw.Draw(img)
+    d.text((20, 22), "B.Tech III Year I Semester - Regular Examinations, December 2026", fill="black", font=ImageFont.load_default(size=28))
+    x0, y0 = 20, 80
+    d.rectangle([x0, y0, x0 + first, y0 + headh], outline="black", width=2)
+    d.text((x0 + 12, y0 + 36), "Branch", fill="black", font=font)
+    for i, date in enumerate(TRANSPOSED_DATES):
+        x = x0 + first + i * colw
+        d.rectangle([x, y0, x + colw, y0 + headh], outline="black", width=2)
+        day = int(date.split()[0][:-2])
+        weekday = dt.date(2026, 12, day).strftime("%A")
+        for k, line in enumerate([date, "2:00 P.M. to 5:00 P.M.", weekday]):
+            d.text((x + 10, y0 + 8 + k * 28), line, fill="black", font=small)
+    for r, (branch, cells) in enumerate(TRANSPOSED.items()):
+        y = y0 + headh + r * rowh
+        d.rectangle([x0, y, x0 + first, y + rowh], outline="black", width=2)
+        d.text((x0 + 12, y + rowh // 2 - 12), branch, fill="black", font=font)
+        for i, subjects in enumerate(cells):
+            x = x0 + first + i * colw
+            if not subjects:
+                d.rectangle([x, y, x + colw, y + rowh], outline="black", width=2)
+                d.text((x + colw // 2 - 15, y + rowh // 2 - 12), "---", fill="black", font=font)
+                continue
+            h = rowh // len(subjects)  # stacked electives share the cell
+            for k, subject in enumerate(subjects):
+                d.rectangle([x, y + k * h, x + colw, y + (k + 1) * h], outline="black", width=2)
+                d.text((x + 10, y + k * h + h // 2 - 12), subject, fill="black", font=font)
+    img = img.rotate(-1.2, expand=True, fillcolor="white")  # slightly crooked, like a phone photo
+    img.convert("RGB").save(path, quality=85)
+
+
+def transposed_expected() -> None:
+    iso = {d: f"2026-12-{int(d.split()[0][:-2]):02d}" for d in TRANSPOSED_DATES}
+    records = [
+        {"title": subject, "applies_to": {"branch": branch}, "record_type": ["exam"], "start_date_expected": iso[date]}
+        for branch, cells in TRANSPOSED.items()
+        for date, subjects in zip(TRANSPOSED_DATES, cells)
+        for subject in subjects
+    ]
+    _write_expected("timetable_transposed", {
+        "description": "Dates as columns, branches as rows, stacked electives, '---' cells (real-world layout, synthetic content)",
+        "inputs": ["timetable_transposed.jpg"],
+        "records": records,
+    })
+
+
 def harder_cases() -> None:
     G = OUT
     noisy_photo(G / "timetable_multibranch.png", G / "timetable_multibranch_noisy.jpg")
@@ -311,6 +376,8 @@ if __name__ == "__main__":
     assignment_pdf(OUT / "assignment_injection.pdf")
     assignment_expected(OUT / "assignment_injection.expected.json")
     harder_cases()
+    transposed_timetable(OUT / "timetable_transposed.jpg")
+    transposed_expected()
     # the noisy photo shares the clean timetable's expectation
     spec_path = OUT / "timetable_multibranch.expected.json"
     spec = json.loads(spec_path.read_text(encoding="utf-8"))

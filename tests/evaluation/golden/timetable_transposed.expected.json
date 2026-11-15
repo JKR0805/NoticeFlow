@@ -1,0 +1,248 @@
+{
+  "description": "Dates as columns, branches as rows, stacked electives, '---' cells (real-world layout, synthetic content)",
+  "inputs": [
+    "timetable_transposed.jpg"
+  ],
+  "records": [
+    {
+      "title": "Thermodynamics",
+      "applies_to": {
+        "branch": "MECH"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-03"
+    },
+    {
+      "title": "Fluid Mechanics",
+      "applies_to": {
+        "branch": "MECH"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-05"
+    },
+    {
+      "title": "Machine Design",
+      "applies_to": {
+        "branch": "MECH"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-08"
+    },
+    {
+      "title": "Robotics",
+      "applies_to": {
+        "branch": "MECH"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-10"
+    },
+    {
+      "title": "Composite Materials",
+      "applies_to": {
+        "branch": "MECH"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-10"
+    },
+    {
+      "title": "Structural Analysis",
+      "applies_to": {
+        "branch": "CIVIL"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-03"
+    },
+    {
+      "title": "Surveying",
+      "applies_to": {
+        "branch": "CIVIL"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-05"
+    },
+    {
+      "title": "Geotechnical Engineering",
+      "applies_to": {
+        "branch": "CIVIL"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-08"
+    },
+    {
+      "title": "Open Elective-I",
+      "applies_to": {
+        "branch": "CIVIL"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-10"
+    },
+    {
+      "title": "Compiler Design",
+      "applies_to": {
+        "branch": "CSE-A"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-03"
+    },
+    {
+      "title": "Computer Networks",
+      "applies_to": {
+        "branch": "CSE-A"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-05"
+    },
+    {
+      "title": "Cloud Computing",
+      "applies_to": {
+        "branch": "CSE-A"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-08"
+    },
+    {
+      "title": "Deep Learning",
+      "applies_to": {
+        "branch": "CSE-A"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-10"
+    },
+    {
+      "title": "Blockchain",
+      "applies_to": {
+        "branch": "CSE-A"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-10"
+    },
+    {
+      "title": "Software Testing",
+      "applies_to": {
+        "branch": "CSE-A"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-12"
+    },
+    {
+      "title": "Power Systems",
+      "applies_to": {
+        "branch": "EEE"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-03"
+    },
+    {
+      "title": "Control Systems",
+      "applies_to": {
+        "branch": "EEE"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-05"
+    },
+    {
+      "title": "Electric Drives",
+      "applies_to": {
+        "branch": "EEE"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-08"
+    },
+    {
+      "title": "Open Elective-I",
+      "applies_to": {
+        "branch": "EEE"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-10"
+    },
+    {
+      "title": "Compiler Design",
+      "applies_to": {
+        "branch": "CSE-B"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-03"
+    },
+    {
+      "title": "Computer Networks",
+      "applies_to": {
+        "branch": "CSE-B"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-05"
+    },
+    {
+      "title": "Big Data Analytics",
+      "applies_to": {
+        "branch": "CSE-B"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-08"
+    },
+    {
+      "title": "Open Elective-I",
+      "applies_to": {
+        "branch": "CSE-B"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-10"
+    },
+    {
+      "title": "Software Testing",
+      "applies_to": {
+        "branch": "CSE-B"
+      },
+      "record_type": [
+        "exam"
+      ],
+      "start_date_expected": "2026-12-12"
+    }
+  ]
+}
