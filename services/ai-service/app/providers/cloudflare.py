@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from ..errors import ModelOutputError, ProviderError
+from ..errors import ModelOutputError, PermanentFailure, ProviderError
 from ..extraction.backfill import add_date_evidence, backfill_dates, verify_evidence
 from ..extraction.ground import ground_records
 from ..extraction.parse import parse_model_output, validate_records
@@ -22,6 +22,23 @@ from .base import PageInput, ProviderResult, QuotaExhausted, seconds_to_utc_midn
 
 API_BASE = "https://api.cloudflare.com/client/v4"
 QUOTA_ERROR_CODE = 4006  # "you have used up your daily free allocation of ... neurons"
+
+INCOMPLETE = (
+    "The AI model returned only part of this notice, so nothing was saved. Try a clearer or closer photo, "
+    "or upload the PDF."
+)
+UNREADABLE = "The AI model's answer for this notice could not be read, so nothing was saved. Try again or upload the PDF."
+
+
+def looks_elided(text: str) -> bool:
+    """The model skipped rows ("...", "etc.", "this is just an example") instead of listing them all."""
+    import re
+
+    t = text.lower()
+    if "just an example" in t or "for example purposes" in t:
+        return True
+    # a bare ellipsis where a JSON item should be: `},\n ...\n ]` or `[ ... ]`
+    return re.search(r"[\[,{]\s*(\.\.\.|\u2026)\s*[\]},\n]", text) is not None
 
 
 class CloudflareProvider:
@@ -35,29 +52,30 @@ class CloudflareProvider:
         default_timezone: str = "Asia/Kolkata",
         daily_neuron_budget: int = 8000,
         client: httpx.Client | None = None,
-        max_tokens: int = 2048,
+        max_tokens: int = 12000,
         text_model: str = "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        text_max_tokens: int = 8000,
+        speech_model: str = "@cf/openai/whisper-large-v3-turbo",
     ):
         if not account_id or not api_token:
             raise ValueError("CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are required")
         self.model = model  # vision model (recorded as the run's model)
         self.text_model = text_model  # used for pages with a text layer and for repair retries
+        self.speech_model = speech_model  # voice notes
         self.daily_neuron_budget = daily_neuron_budget
         self._account_id = account_id
         self._token = api_token
         self._tz = default_timezone
-        self._max_tokens = max_tokens
-        self._http = client or httpx.Client(timeout=httpx.Timeout(120.0, connect=10.0))
+        self._max_tokens = max_tokens  # a dense timetable needs ~7000 output tokens; 2048 cut it off
+        self._text_max_tokens = text_max_tokens  # the 70B text model has a smaller context window
+        # A dense page on the 24B vision model takes ~160 s (it timed out at 120 s in live use). Keep this under the
+        # queue visibility timeout (config.visibility_seconds) or a slow job would be handed to a second worker.
+        self._http = client or httpx.Client(timeout=httpx.Timeout(280.0, connect=10.0))
 
     # ------------------------------------------------------------------ HTTP
 
-    def _run(self, prompt: str, image_bytes: bytes | None) -> tuple[str, dict[str, Any]]:
-        """Pages with an image go to the vision model; text-only requests go to the text model.
-        (A vision model given no image degenerated and hallucinated extra pages in live testing.)"""
-        body: dict[str, Any] = {"prompt": prompt, "max_tokens": self._max_tokens, "temperature": 0}
-        if image_bytes is not None:
-            body["image"] = base64.b64encode(image_bytes).decode("ascii")
-        model = self.model if image_bytes is not None else self.text_model
+    def _post(self, model: str, body: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        """One Workers AI call. Returns (result, usage); quota and API errors become exceptions with no URL or token in them."""
         url = f"{API_BASE}/accounts/{self._account_id}/ai/run/{model}"
         try:
             resp = self._http.post(url, headers={"Authorization": f"Bearer {self._token}"}, json=body)
@@ -76,7 +94,23 @@ class CloudflareProvider:
         if resp.status_code >= 400 or not payload.get("success"):
             msgs = "; ".join(str(e.get("message", ""))[:200] for e in errors) or f"HTTP {resp.status_code}"
             raise ProviderError(f"Cloudflare error: {msgs}")
-        result = payload.get("result") or {}
+        return payload.get("result") or {}, payload.get("usage") or {}
+
+    def _body(self, prompt: str, image_bytes: bytes | None) -> dict[str, Any]:
+        if image_bytes is None:
+            return {"prompt": prompt, "max_tokens": self._text_max_tokens, "temperature": 0}
+        b64 = base64.b64encode(image_bytes).decode("ascii")
+        if "llama-3.2" in self.model:  # the older Workers AI vision schema: prompt + raw image
+            return {"prompt": prompt, "image": b64, "max_tokens": self._max_tokens, "temperature": 0}
+        mime = "image/png" if image_bytes[:4] == b"\x89PNG" else "image/jpeg"
+        content = [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}]
+        return {"messages": [{"role": "user", "content": content}], "max_tokens": self._max_tokens, "temperature": 0}
+
+    def _run(self, prompt: str, image_bytes: bytes | None) -> tuple[str, dict[str, Any]]:
+        """Pages with an image go to the vision model; text-only requests go to the text model.
+        (A vision model given no image degenerated and hallucinated extra pages in live testing.)"""
+        body = self._body(prompt, image_bytes)
+        result, _ = self._post(self.model if image_bytes is not None else self.text_model, body)
         text = result.get("response")
         if isinstance(text, (dict, list)):
             text = json.dumps(text)  # some models return already-parsed JSON instead of a string
@@ -88,7 +122,22 @@ class CloudflareProvider:
                 text = None
         if not isinstance(text, str):
             raise ModelOutputError(f"Cloudflare result has no text response (keys: {sorted(result)[:6]})")
-        return text, result.get("usage") or {}
+        usage = result.get("usage") or {}
+        # Output cut off at the token limit: the record list is incomplete, and a partial timetable must never look complete.
+        if int(usage.get("completion_tokens") or 0) >= body["max_tokens"]:
+            raise PermanentFailure(INCOMPLETE)
+        return text, usage
+
+    # ----------------------------------------------------------- transcription
+
+    def transcribe(self, audio: bytes) -> tuple[str, dict[str, Any]]:
+        """Speech to text for a voice note. shortcut: Cloudflare does not report Neurons for Whisper here, so the
+        daily budget guard undercounts voice use; add an estimate per audio minute if voice volume grows."""
+        result, usage = self._post(self.speech_model, {"audio": base64.b64encode(audio).decode("ascii")})
+        text = result.get("text")
+        if not isinstance(text, str):
+            raise ModelOutputError("Cloudflare transcription returned no text")
+        return text.strip(), usage
 
     # ------------------------------------------------------------- extraction
 
@@ -101,19 +150,30 @@ class CloudflareProvider:
             if page.image_png is None and not (page.native_text or page.ocr_text):
                 continue  # nothing to send
             started = time.monotonic()
-            prompt = build_prompt(page.page_number, page.native_text, page.ocr_text)
+            prompt = build_prompt(page.page_number, page.native_text, page.ocr_text, page.note)
             text, u = self._run(prompt, page.image_png)
             self._add_usage(usage, u)
+            if looks_elided(text):
+                raise PermanentFailure(INCOMPLETE)
             try:
                 page_records = validate_records(parse_model_output(text), page.page_number, self._tz, page.attachment_id)
             except ModelOutputError as err:
-                # One repair attempt (text only, to save quota), then give up and let the job retry.
+                # One repair attempt (text only, to save quota). The repair cannot see the page, so it may only
+                # reformat: if it comes back empty, the page was NOT read, which must not be reported as "nothing found".
                 usage["repairs"] += 1
+                first = text
                 text, u = self._run(build_repair_prompt(text, str(err)), None)
                 self._add_usage(usage, u)
-                page_records = validate_records(parse_model_output(text), page.page_number, self._tz, page.attachment_id)
+                try:
+                    page_records = validate_records(parse_model_output(text), page.page_number, self._tz, page.attachment_id)
+                except ModelOutputError:
+                    raise PermanentFailure(UNREADABLE) from None
+                if not page_records and '"title"' in first:
+                    raise PermanentFailure(UNREADABLE)
             # Check the output against the page's own text: native layer (strict) or local OCR (lenient).
             page_text = page.native_text or page.ocr_text
+            if page_text and page.note:
+                page_text = f"{page_text}\n{page.note}"  # a date given only in the note is real sender text, so it can ground
             page_records, dropped = ground_records(page_records, page_text, strict=bool(page.native_text))
             page_records, bad_evidence = verify_evidence(page_records, page_text)
             page_records, backfilled = backfill_dates(page_records, page_text, page.page_number, page.attachment_id)

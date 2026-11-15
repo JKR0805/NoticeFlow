@@ -37,6 +37,8 @@ def build_provider(settings: Settings) -> ExtractionProvider:
             api_token=settings.cloudflare_api_token,
             model=settings.cloudflare_vision_model,
             text_model=settings.cloudflare_text_model,
+            speech_model=settings.cloudflare_speech_model,
+            max_tokens=settings.cloudflare_max_tokens,
             default_timezone=settings.default_timezone,
             daily_neuron_budget=settings.cloudflare_daily_neuron_budget,
         )

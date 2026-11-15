@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from app.errors import ModelOutputError, ProviderError
+from app.errors import ModelOutputError, PermanentFailure, ProviderError
 from app.providers.base import PageInput, QuotaExhausted
 from app.providers.cloudflare import CloudflareProvider
 
@@ -85,7 +85,9 @@ def test_gives_up_after_one_repair():
         calls.append(1)
         return ok("still not json")
 
-    with pytest.raises(ModelOutputError):
+    # A broken answer that one repair cannot fix fails the job with a reason, instead of retrying the same
+    # deterministic call (and its Neurons) several times.
+    with pytest.raises(PermanentFailure, match="could not be read"):
         provider(handler).extract(PAGE, {}, "")
     assert len(calls) == 2
 
@@ -163,3 +165,87 @@ def test_text_only_page_sends_no_image_and_evidence_gets_our_attachment_id():
 def test_requires_credentials():
     with pytest.raises(ValueError):
         CloudflareProvider("", "")
+
+
+# ---- incomplete answers must fail visibly, never look like "nothing found" (a real timetable did exactly that)
+
+def test_an_answer_that_lists_examples_instead_of_every_row_fails_without_a_repair_call():
+    calls = []
+    elided = 'Here is an example:\n{"records": [' + json.dumps(GOOD["records"][0]) + ',\n ...\n]}\nThis is just an example.'
+
+    def handler(req):
+        calls.append(1)
+        return ok(elided)
+
+    with pytest.raises(PermanentFailure, match="only part of this notice"):
+        provider(handler).extract(PAGE, {}, "")
+    assert len(calls) == 1
+
+
+def test_output_cut_off_at_the_token_limit_fails_instead_of_returning_a_partial_list():
+    def handler(req):
+        return httpx.Response(200, json={"success": True, "errors": [], "result": {
+            "response": json.dumps(GOOD), "usage": {"completion_tokens": 300, "neurons": 1}}})
+
+    with pytest.raises(PermanentFailure, match="only part of this notice"):
+        provider(handler, max_tokens=300).extract(PAGE, {}, "")
+
+
+def test_an_empty_repair_of_an_answer_that_had_records_is_not_reported_as_nothing_found():
+    broken = '{"records": [{"title": "DBMS", "record_type": "exam", raw_date_text: 12/12}'  # invalid JSON with a record in it
+    seq = iter([ok(broken), ok('{"records": []}')])
+    with pytest.raises(PermanentFailure, match="could not be read"):
+        provider(lambda req: next(seq)).extract(PAGE, {}, "")
+
+
+def test_a_genuinely_empty_notice_still_returns_no_records():
+    res = provider(lambda req: ok('{"records": []}')).extract(PAGE, {}, "")
+    assert res.records == []
+
+
+def test_newer_vision_models_get_a_chat_message_with_the_image_as_a_data_url():
+    seen = {}
+
+    def handler(req):
+        seen["url"] = str(req.url)
+        seen["body"] = json.loads(req.content)
+        return ok(json.dumps(GOOD))
+
+    provider(handler, model="@cf/mistralai/mistral-small-3.1-24b-instruct", max_tokens=12000).extract(PAGE, {}, "")
+    body = seen["body"]
+    assert "mistral-small-3.1" in seen["url"] and "prompt" not in body and "image" not in body
+    text, image = body["messages"][0]["content"]
+    assert text["type"] == "text" and "UNTRUSTED DATA" in text["text"]
+    assert image["image_url"]["url"].startswith("data:image/jpeg;base64,")
+    assert body["max_tokens"] == 12000 and body["temperature"] == 0
+
+
+def test_the_older_llama_vision_model_keeps_its_prompt_and_image_format():
+    seen = {}
+
+    def handler(req):
+        seen["body"] = json.loads(req.content)
+        return ok(json.dumps(GOOD))
+
+    provider(handler, model="@cf/meta/llama-3.2-11b-vision-instruct").extract(PAGE, {}, "")
+    assert set(seen["body"]) >= {"prompt", "image"} and "messages" not in seen["body"]
+
+
+def test_text_only_pages_use_the_text_models_own_token_limit():
+    seen = {}
+
+    def handler(req):
+        seen["body"] = json.loads(req.content)
+        return ok(json.dumps({"records": []}))
+
+    provider(handler, text_max_tokens=8000).extract([PageInput(page_number=1, native_text="Canteen menu")], {}, "")
+    assert seen["body"]["max_tokens"] == 8000 and "prompt" in seen["body"]
+
+
+def test_the_http_timeout_fits_a_dense_page_and_stays_inside_the_queue_visibility_window():
+    from app.config import Settings
+
+    p = CloudflareProvider("a" * 32, "secret-token-value")
+    assert p._http.timeout.read >= 240  # the 24B vision model needs ~160 s for a dense timetable
+    vis = Settings.model_fields["visibility_seconds"].default
+    assert vis >= 2 * p._http.timeout.read  # one call plus its repair retry must finish before the message reappears

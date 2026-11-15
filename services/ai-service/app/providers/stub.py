@@ -15,6 +15,9 @@ class StubProvider:
     def __init__(self, emit_sample: bool = False):
         self._emit_sample = emit_sample
 
+    def transcribe(self, audio: bytes) -> tuple[str, dict[str, Any]]:
+        return "stub transcript", {}
+
     def extract(self, pages: list[PageInput], schema: dict[str, Any], instructions: str) -> ProviderResult:
         records: list[dict[str, Any]] = []
         if self._emit_sample:

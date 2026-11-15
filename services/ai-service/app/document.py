@@ -9,6 +9,7 @@ from .providers.base import PageInput
 
 
 MAX_TEXT_CHARS = 20_000
+MAX_NOTE_CHARS = 1_000
 
 
 def page_from_text(body_text: str | None) -> PageInput | None:
@@ -17,6 +18,15 @@ def page_from_text(body_text: str | None) -> PageInput | None:
         return None
     # attachment_id stays None: there is no file, so evidence points at the message text itself.
     return PageInput(page_number=1, native_text=body_text.strip()[:MAX_TEXT_CHARS])
+
+
+def page_from_transcript(text: str, attachment_id: str) -> PageInput:
+    """A voice note's transcript as one native-text page. Evidence cites the voice attachment, so the review screen
+    can play the original. Silence (an empty transcript) is a permanent failure with a readable reason."""
+    t = text.strip()
+    if not t:
+        raise PermanentFailure("no speech was found in the voice note")
+    return PageInput(page_number=1, native_text=t[:MAX_TEXT_CHARS], attachment_id=attachment_id)
 
 
 def pages_from_file(

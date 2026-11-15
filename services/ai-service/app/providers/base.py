@@ -12,6 +12,7 @@ class PageInput:
     native_text: str | None = None   # PDF text layer, if any
     ocr_text: str | None = None      # local OCR output, if run
     attachment_id: str | None = None  # which attachment this page came from (assigned by us, never by the model)
+    note: str | None = None          # the sender's caption/message with the file: context, untrusted like the document
 
 
 @dataclass
@@ -40,3 +41,5 @@ class ExtractionProvider(Protocol):
     model: str
 
     def extract(self, pages: list[PageInput], schema: dict[str, Any], instructions: str) -> ProviderResult: ...
+
+    def transcribe(self, audio: bytes) -> tuple[str, dict[str, Any]]: ...

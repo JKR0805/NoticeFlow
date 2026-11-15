@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 
 from .config import Settings
 from .errors import PermanentFailure
-from .document import page_from_text, pages_from_file
+from .document import MAX_NOTE_CHARS, page_from_text, page_from_transcript, pages_from_file
 from .node_client import NodeClient
 from .postprocess import apply_date_resolution
 from .providers.base import ExtractionProvider, PageInput, ProviderResult, QuotaExhausted, seconds_to_utc_midnight
@@ -60,11 +60,17 @@ def extract(
     ).fetchall()
 
     pages: list[PageInput] = []
+    speech_usage: list[dict[str, Any]] = []  # transcription calls, added to the run's usage below
     for (attachment_id,) in rows:
         fetched = node.fetch_attachment(str(attachment_id))
         remaining = settings.max_ai_pages - len(pages)
         if remaining < 1:
             raise PermanentFailure(f"too many pages (limit {settings.max_ai_pages})")
+        if fetched.mime_type.startswith("audio/"):  # a voice note: speech to text, then the normal text path
+            transcript, u = provider.transcribe(fetched.data)
+            pages.append(page_from_transcript(transcript, str(attachment_id)))
+            speech_usage.append(u)
+            continue
         # Page numbers are per attachment so evidence cites the real PDF page.
         pages.extend(
             pages_from_file(fetched.data, fetched.mime_type, str(attachment_id), remaining, settings.pdf_vision, settings.ocr_enabled)
@@ -77,12 +83,16 @@ def extract(
     if src is None:
         raise LookupError(f"source {job.source_id} not found")
 
-    # A message with no attachment (e.g. a WhatsApp text) IS the document. With an attachment, a caption is
-    # not processed yet (it would duplicate records from the file); that is a known limitation.
+    # A message with no attachment (e.g. a Telegram text) IS the document. With an attachment, the caption is passed
+    # as a note on the FIRST page (context for branch/semester/dates), never as a second document, so it cannot
+    # duplicate the file's records. shortcut: a multi-page file gets the note on page 1 only; add it to every page
+    # if captions about later pages prove common.
     if not rows:
         text_page = page_from_text(src[2])
         if text_page is not None:
             pages.append(text_page)
+    elif pages and src[2] and src[2].strip():
+        pages[0].note = src[2].strip()[:MAX_NOTE_CHARS]
 
     # Never "succeed" with zero records just because nothing could be read.
     if provider.name != "stub" and not any(p.image_png or p.native_text or p.ocr_text for p in pages):
@@ -91,6 +101,10 @@ def extract(
     anchor, anchor_type = (src[1], "original_sent_at") if src[1] is not None else (src[0], "received_at")
 
     result = provider.extract(pages, NoticeRecordDraft.model_json_schema(), INSTRUCTIONS)
+    for u in speech_usage:
+        result.usage["requests"] = result.usage.get("requests", 0) + 1
+        result.usage["neurons"] = float(result.usage.get("neurons") or 0) + float(u.get("neurons") or 0)
+    result.usage["transcriptions"] = len(speech_usage)
     resolved = [
         apply_date_resolution(r, anchor, anchor_type, settings.default_timezone, settings.date_order)
         for r in result.records
