@@ -5,8 +5,9 @@ type Exec = Kysely<any> | Transaction<any>;
 
 // The *_test queues exist only so integration tests never share a queue with a running dev consumer or worker.
 export type QueueName =
-  | 'ingest' | 'process_source' | 'extraction_results' | 'calendar_actions'
-  | 'calendar_actions_test' | 'ingest_test' | 'process_source_test';
+  | 'ingest' | 'process_source' | 'extraction_results' | 'calendar_actions' | 'telegram_out'
+  | 'calendar_actions_test' | 'ingest_test' | 'process_source_test' | 'telegram_out_test'
+  | 'ingest_tg_test' | 'process_source_tg_test';
 
 export interface QueueMessage<T = unknown> {
   msgId: string; // bigint comes back from pg as a string

@@ -26,3 +26,13 @@ describe('WEB_ORIGIN', () => {
     expect(() => loadConfig({ ...base, WEB_ORIGIN: 'https://ok.example, not a url' })).toThrow(/WEB_ORIGIN/);
   });
 });
+
+describe('Telegram settings', () => {
+  it('is off by default and does not need a token', () => {
+    expect(loadConfig(base).TELEGRAM_BOT_ENABLED).toBe(false);
+  });
+  it('refuses to start enabled without a token', () => {
+    expect(() => loadConfig({ ...base, TELEGRAM_BOT_ENABLED: 'true' })).toThrow(/TELEGRAM_BOT_TOKEN/);
+    expect(loadConfig({ ...base, TELEGRAM_BOT_ENABLED: 'true', TELEGRAM_BOT_TOKEN: 't' }).TELEGRAM_BOT_ENABLED).toBe(true);
+  });
+});

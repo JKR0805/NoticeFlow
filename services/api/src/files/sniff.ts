@@ -1,6 +1,6 @@
 export interface DetectedType {
-  mime: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
-  ext: 'pdf' | 'png' | 'jpg' | 'webp';
+  mime: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp' | 'audio/ogg';
+  ext: 'pdf' | 'png' | 'jpg' | 'webp' | 'ogg';
 }
 
 /** Identify a file by its signature, never by extension or client-supplied MIME type. */
@@ -16,6 +16,9 @@ export function sniffFileType(buf: Buffer): DetectedType | null {
   }
   if (buf.length >= 12 && buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') {
     return { mime: 'image/webp', ext: 'webp' };
+  }
+  if (buf.length >= 4 && buf.subarray(0, 4).toString('latin1') === 'OggS') {
+    return { mime: 'audio/ogg', ext: 'ogg' }; // Telegram voice notes; the upload route does not accept audio
   }
   return null;
 }

@@ -8,7 +8,8 @@ import noticeRecordSchema from '@noticeflow/schemas/notice-record.schema.json' w
 import type { ExtractionResultMessage } from '@noticeflow/schemas/generated/extraction-result';
 import type { Db } from '../db/client.js';
 import { insertDraftRecords } from '../modules/records/persist.js';
-import { archiveMessage, deleteMessage, readMessages, sendMessage, setVisibility, type QueueMessage } from './client.js';
+import { queueNote, queueOutcomeCard } from '../modules/telegram/notify.js';
+import { archiveMessage, deleteMessage, readMessages, sendMessage, setVisibility, type QueueMessage, type QueueName } from './client.js';
 import { backoffSeconds, decide } from './retry.js';
 
 // ajv and ajv-formats are CommonJS with a `default` export; NodeNext types the default import as the module.
@@ -36,7 +37,7 @@ const ids = z.object({ job_id: z.string().uuid(), source_id: z.string().uuid(), 
  * Best effort: a malformed message may still carry usable ids. If it does, mark that job and source
  * failed (scoped by user_id) so the dashboard shows a failure and a manual retry is possible.
  */
-export async function failJobFromMalformedResult(trx: Transaction<any>, raw: unknown, detail: string): Promise<boolean> {
+export async function failJobFromMalformedResult(trx: Transaction<any>, raw: unknown, detail: string, telegramQueue: QueueName = 'telegram_out'): Promise<boolean> {
   const parsed = ids.safeParse(raw);
   if (!parsed.success) return false;
   const { job_id, source_id, user_id } = parsed.data;
@@ -54,6 +55,7 @@ export async function failJobFromMalformedResult(trx: Transaction<any>, raw: unk
     .where('id', '=', source_id)
     .where('user_id', '=', user_id)
     .execute();
+  await queueOutcomeCard(trx, telegramQueue, user_id, source_id);
   return true;
 }
 
@@ -61,13 +63,15 @@ export interface ResultDeps {
   db: Db;
   log: Logger;
   validate: ValidateResult;
+  /** Where Telegram reply cards are queued (tests use a dedicated queue). */
+  telegramQueue?: QueueName;
 }
 
 /**
  * Apply one message from Python. Everything (status updates, optional re-enqueue, message removal)
  * happens in one transaction so a crash cannot leave a half-applied result.
  */
-export async function handleResultMessage({ db, log, validate }: ResultDeps, msg: QueueMessage): Promise<void> {
+export async function handleResultMessage({ db, log, validate, telegramQueue = 'telegram_out' }: ResultDeps, msg: QueueMessage): Promise<void> {
   if (decide(msg.readCount, MAX_ATTEMPTS) === 'dead_letter') {
     log.error({ msgId: msg.msgId, readCount: msg.readCount }, 'extraction result exceeded max attempts; archiving');
     await archiveMessage(db, QUEUE, msg.msgId);
@@ -80,7 +84,7 @@ export async function handleResultMessage({ db, log, validate }: ResultDeps, msg
     log.error({ msgId: msg.msgId, error: checked.error }, 'invalid extraction result; archiving');
     await db.transaction().execute(async (trx) => {
       // Do not leave the job hanging in "running": surface the failure to the user if we can identify it.
-      await failJobFromMalformedResult(trx, msg.message, `Worker returned an invalid result: ${checked.error}`.slice(0, 500));
+      await failJobFromMalformedResult(trx, msg.message, `Worker returned an invalid result: ${checked.error}`.slice(0, 500), telegramQueue);
       await archiveMessage(trx, QUEUE, msg.msgId);
     });
     return;
@@ -103,6 +107,8 @@ export async function handleResultMessage({ db, log, validate }: ResultDeps, msg
       return;
     }
 
+    // Read before the update: a quota wait is announced once, not on every retry.
+    const before = await trx.selectFrom('source_items').select('status_detail').where('id', '=', r.source_id).where('user_id', '=', r.user_id).executeTakeFirst();
     const sourceStatus = r.status === 'complete' ? 'extracted' : r.status === 'failed' ? 'failed' : 'queued';
     await trx
       .updateTable('source_items')
@@ -128,6 +134,13 @@ export async function handleResultMessage({ db, log, validate }: ResultDeps, msg
         r.records,
       );
       log.info({ jobId: r.job_id, received: r.records.length, inserted }, 'draft records persisted');
+    }
+
+    // A Telegram source always gets a message (same transaction: no message without the outcome).
+    if (r.status !== 'waiting_quota') {
+      await queueOutcomeCard(trx, telegramQueue, r.user_id, r.source_id);
+    } else if (before?.status_detail !== (r.error ?? null)) {
+      await queueNote(trx, telegramQueue, r.user_id, r.source_id, "The AI service is busy or out of its daily allowance right now. I'll keep retrying and send the result when it's done.");
     }
 
     await deleteMessage(trx, QUEUE, msg.msgId);

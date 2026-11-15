@@ -13,6 +13,8 @@ import { filesRouter } from './modules/files/routes.js';
 import { googleCallbackRouter, googleRouter, type GoogleDeps } from './modules/google/routes.js';
 import { profileRouter } from './modules/profile/routes.js';
 import { recordsRouter } from './modules/records/routes.js';
+import { telegramRouter } from './modules/telegram/routes.js';
+import type { TelegramClient } from './modules/telegram/client.js';
 import { whatsappRouter, whatsappWebhookRouter } from './modules/whatsapp/routes.js';
 import type { WhatsappQueues } from './modules/whatsapp/ingest.js';
 import { sourcesRouter } from './modules/sources/routes.js';
@@ -28,9 +30,11 @@ export interface AppDeps {
   google?: GoogleDeps;
   /** Override the WhatsApp queue names (tests use dedicated queues so a running worker is never involved). */
   whatsappQueues?: WhatsappQueues;
+  /** Present only when the Telegram bot is enabled (used for pairing links). */
+  telegram?: TelegramClient;
 }
 
-export function createApp({ cfg, db, store, verifyJwt, google, whatsappQueues }: AppDeps) {
+export function createApp({ cfg, db, store, verifyJwt, google, whatsappQueues, telegram }: AppDeps) {
   const app = express();
   app.disable('x-powered-by');
   app.use(helmet());
@@ -57,6 +61,7 @@ export function createApp({ cfg, db, store, verifyJwt, google, whatsappQueues }:
   app.use('/api/attachments', user, filesRouter({ db, store }));
   app.use('/api/profile', user, json, profileRouter({ db }));
   app.use('/api/whatsapp', user, json, whatsappRouter({ cfg, db }));
+  app.use('/api/telegram', user, json, telegramRouter({ cfg, db, client: telegram }));
   app.use('/api/calendar', user, json, calendarRouter({ db }));
   app.use('/api/google', user, json, googleRouter({ cfg, db, google }));
   // Google redirects the browser here without our bearer token; the signed `state` is the proof (see the router).

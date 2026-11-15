@@ -27,6 +27,11 @@ const schema = z.object({
   WHATSAPP_ACCESS_TOKEN: optional,
   META_GRAPH_API_VERSION: optional, // e.g. v21.0: pin a currently supported version from Meta's docs
 
+  // Telegram bot (plan §8A). Long polling: no public URL needed. Off unless enabled.
+  TELEGRAM_BOT_ENABLED: z.preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v), z.enum(['true', 'false', '']).default('false')).transform((v) => v === 'true'),
+  TELEGRAM_BOT_TOKEN: optional,
+  TELEGRAM_MAX_VOICE_SECONDS: z.coerce.number().int().positive().default(300),
+
   // Google Calendar (M4). All optional so the app runs without them; Calendar routes then answer 503.
   // Blank values in .env count as "not set".
   GOOGLE_CLIENT_ID: optional,
@@ -54,5 +59,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     const missing = (['WHATSAPP_VERIFY_TOKEN', 'WHATSAPP_APP_SECRET', 'WHATSAPP_ACCESS_TOKEN', 'META_GRAPH_API_VERSION'] as const).filter((k) => !c[k]);
     if (missing.length) throw new Error(`WHATSAPP_WEBHOOK_ENABLED=true but these are not set: ${missing.join(', ')}`);
   }
+  if (c.TELEGRAM_BOT_ENABLED && !c.TELEGRAM_BOT_TOKEN) throw new Error('TELEGRAM_BOT_ENABLED=true but TELEGRAM_BOT_TOKEN is not set');
   return c;
 }

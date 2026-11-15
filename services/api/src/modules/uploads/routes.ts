@@ -34,7 +34,7 @@ export function uploadsRouter({ cfg, db, store }: Deps): Router {
     if (!file) return void res.status(400).json({ error: 'file field is required' });
 
     const detected = sniffFileType(file.buffer);
-    if (!detected) return void res.status(415).json({ error: 'unsupported file type (PDF, PNG, JPEG, WEBP only)' });
+    if (!detected || detected.mime === 'audio/ogg') return void res.status(415).json({ error: 'unsupported file type (PDF, PNG, JPEG, WEBP only)' });
 
     const sha256 = createHash('sha256').update(file.buffer).digest('hex');
 
