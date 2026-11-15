@@ -47,9 +47,10 @@ change that alters them. Keep it short; history belongs in git.
 ## Known gaps
 - Not built: self-service data deletion (deletion is by request), request-clarification, duplicate-candidate display, audit-log page, undo approval, Calendar event deletion, recreating an event deleted in Google.
 - Opportunity "apply by" dates sync as an all-day event, not a deadline. A caption is passed to extraction only as a note on the file's FIRST page (a separate follow-up message is not linked to an earlier photo).
-- Neurons spent on failed model attempts are not recorded in `model_usage` (budget guard undercounts; Cloudflare's 4006 limit is the backstop).
+- Spend is tracked per job on the provider (`provider.usage`, reset by `begin_job()`), so FAILED attempts are written to `model_usage` with an `error_type` (a timed-out call is counted as a flat `TIMEOUT_NEURONS` estimate, since Cloudflare usually finishes it; Whisper Neurons are counted only if Cloudflare reports them). Runs store the real `PROMPT_VERSION` (bump it in `extraction/prompt.py` when the prompt changes) and the models actually used.
 - Extraction quality: reliable on the 12-input synthetic golden set with OCR (2 repeats), but n is small and output is non-deterministic even at temperature 0, so human review is mandatory.
-- Typed Kysely schema (kysely-codegen) not generated; `Kysely<any>`.
+- Typed Kysely schema (kysely-codegen) not generated; `Kysely<any>`. There is no manual 'retry this notice' yet (a stuck source has to be re-queued by SQL).
+- Provider errors (timeouts) back off 5-10 minutes (`retry_delay`), not seconds. The worker has no HTTP server (the unused FastAPI app was removed 2026-11-15).
 
 ## Decisions / deviations from the plan
 - pnpm scripts instead of a justfile; API runs via `tsx`; generated TS types imported with `import type` only.
@@ -64,6 +65,7 @@ change that alters them. Keep it short; history belongs in git.
 ## Gotchas
 - Stopping a background shell task does NOT kill its child node/python processes. Kill by command line (`Get-CimInstance Win32_Process` matching `src/server.ts` / `app.workers.consumer`) before restarting, or you run stale code. `tsx start` does not hot-reload.
 - `uv run --directory` (not `--project`) so `app` is importable.
+- Shared helpers: `queue/retry.ts#sleep` (abortable wait), `files/download.ts` (`readCapped` + `PermanentMediaError`/`TransientMediaError`) are used by every queue consumer and downloader; do not re-copy them.
 - The local Docker DB clock drifts ~3.5% fast and snaps back ~0.8 s every ~18 s: PGMQ messages can be briefly invisible and `now()` ordering can invert. Tests use `readVisible` and explicit timestamps; suspect the clock first for new timing flakes.
 - `pg` returns `date` columns as plain strings (type parser 1082), otherwise date-only values shift a day.
 - PGMQ `send`/`archive` use `RETURNING`, so roles need SELECT on the queue/archive tables.
