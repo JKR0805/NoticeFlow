@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
-import { apiBaseUrl, getProfile, saveAllowlist, saveProfile, whatsappStatus } from '../lib/api';
+import { apiBaseUrl, getProfile, saveAllowlist, saveProfile, startTelegramPairing, telegramStatus, unpairTelegram, whatsappStatus } from '../lib/api';
 import { EMPTY_FORM, formFromProfile, sameProfile, toPayload, type ProfileForm } from '../lib/profileForm';
 
 function ProfileSection() {
@@ -65,6 +65,62 @@ function ProfileSection() {
           </div>
         </form>
       )}
+    </section>
+  );
+}
+
+function TelegramSection() {
+  const qc = useQueryClient();
+  const [pairing, setPairing] = useState<{ link: string; expires_at: string } | null>(null);
+  // While a pairing link is open, check every few seconds so the panel flips to "Connected" by itself.
+  const status = useQuery({ queryKey: ['telegram'], queryFn: telegramStatus, refetchInterval: pairing ? 3000 : false });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => { if (status.data?.paired) setPairing(null); }, [status.data?.paired]);
+
+  async function run(fn: () => Promise<void>) {
+    setBusy(true);
+    setError(null);
+    try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Something went wrong'); } finally { setBusy(false); }
+  }
+  const pair = () => run(async () => setPairing(await startTelegramPairing()));
+  const unpair = () => run(async () => { await unpairTelegram(); setPairing(null); await qc.invalidateQueries({ queryKey: ['telegram'] }); });
+
+  const s = status.data;
+  return (
+    <section className="panel" aria-labelledby="tg-title">
+      <div className="panel-main">
+        <div>
+          <h2 id="tg-title" className="panel-title">Telegram</h2>
+          <p className="muted small">
+            Send or forward a notice (text, photo, PDF or voice note) to your private NoticeFlow bot. It replies with what it found and
+            Approve / Reject buttons. Nothing is approved or added to your calendar until you press a button. Telegram chats are not
+            end-to-end encrypted, so avoid sending sensitive documents.
+          </p>
+        </div>
+        {s?.enabled && (s.paired
+          ? <button type="button" disabled={busy} onClick={() => void unpair()}>Unpair</button>
+          : <button type="button" className="primary" disabled={busy} onClick={() => void pair()}>{pairing ? 'New pairing link' : 'Pair with Telegram'}</button>)}
+      </div>
+
+      {status.isLoading && <p className="muted">Loading…</p>}
+      {status.isError && <p role="alert" className="error">{(status.error as Error).message}</p>}
+      {s && !s.enabled && (
+        <p className="muted small">The bot is switched off on the server. Set <code>TELEGRAM_BOT_ENABLED=true</code> and <code>TELEGRAM_BOT_TOKEN</code>, then restart the API (see docs/telegram.md).</p>
+      )}
+      {s?.enabled && s.paired && (
+        <p className="small"><span className="dot ok-dot" aria-hidden="true" /> Connected{s.bot_username ? <> to <strong>@{s.bot_username}</strong></> : ''}
+          {s.paired_at ? <span className="muted"> since {new Date(s.paired_at).toLocaleDateString(undefined, { dateStyle: 'medium' })}</span> : null}.</p>
+      )}
+      {s?.enabled && !s.paired && pairing && (
+        <p role="status" className="note small">
+          <a href={pairing.link} target="_blank" rel="noreferrer noopener">Open this link in Telegram</a> and press Start. It works once and expires at{' '}
+          {new Date(pairing.expires_at).toLocaleTimeString(undefined, { timeStyle: 'short' })}.
+        </p>
+      )}
+      {s?.enabled && !s.paired && !pairing && <p className="muted small">Not connected. Pair once, and only your Telegram account can use the bot.</p>}
+      {error && <p role="alert" className="error small">{error}</p>}
     </section>
   );
 }
@@ -170,6 +226,7 @@ export function SettingsPage() {
     <main>
       <h1>Settings</h1>
       <ProfileSection />
+      <TelegramSection />
       <WhatsappSection />
     </main>
   );

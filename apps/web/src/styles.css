@@ -156,6 +156,7 @@ code { font-size: 0.9em; padding: 1px 5px; background: var(--surface-2); border-
 }
 .viewer { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--s2); box-shadow: var(--shadow); }
 .viewer-img { max-width: 100%; height: auto; display: block; margin: 0 auto; border-radius: var(--radius-sm); }
+.viewer-audio { width: 100%; display: block; accent-color: var(--accent); }
 .viewer-frame { width: 100%; height: 75vh; border: 0; background: #fff; border-radius: var(--radius-sm); }
 .tabs { display: flex; gap: var(--s1); flex-wrap: wrap; margin-bottom: var(--s2); }
 .tab.active { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }

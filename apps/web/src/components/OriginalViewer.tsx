@@ -34,6 +34,9 @@ export function OriginalViewer({ attachments }: { attachments: AttachmentRow[] }
       {url.data && current.mime_type.startsWith('image/') && (
         <img src={url.data.url} alt={current.original_filename ?? 'Original image'} className="viewer-img" />
       )}
+      {url.data && current.mime_type.startsWith('audio/') && (
+        <audio controls preload="metadata" src={url.data.url} aria-label={current.original_filename ?? 'Original voice note'} className="viewer-audio" />
+      )}
       {url.data && (
         <p className="muted small">
           <a href={url.data.url} target="_blank" rel="noreferrer noopener">Open original in a new tab</a>

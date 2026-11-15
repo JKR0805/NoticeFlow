@@ -61,6 +61,10 @@ export interface WhatsappStatus {
 }
 export const whatsappStatus = () => call<WhatsappStatus>('GET', '/api/whatsapp/status');
 export const saveAllowlist = async (numbers: string[]) => (await call<{ allowlist: string[] }>('PUT', '/api/whatsapp/allowlist', { numbers })).allowlist;
+export interface TelegramStatus { enabled: boolean; paired: boolean; paired_at: string | null; bot_username: string | null }
+export const telegramStatus = () => call<TelegramStatus>('GET', '/api/telegram/status');
+export const startTelegramPairing = () => call<{ link: string; expires_at: string }>('POST', '/api/telegram/pair');
+export const unpairTelegram = () => call<{ paired: false }>('DELETE', '/api/telegram/pair');
 export const apiBaseUrl = API_URL;
 
 export interface GoogleStatus { configured: boolean; connected: boolean; calendar_id: string | null }
