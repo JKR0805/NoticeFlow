@@ -84,6 +84,9 @@ jobs:
     timeout-minutes: 20
     env: { REQUIRE_TEST_DB: "1" } # a missing database fails the run instead of skipping the tests
     steps:
+      # 54322 lies in the range Linux uses for outgoing connections, so a download could be holding it when Postgres starts.
+      - name: Keep the database port free
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -107,6 +110,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # 54322 lies in the range Linux uses for outgoing connections, so a download could be holding it when Postgres starts.
+      - name: Keep the database port free
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
