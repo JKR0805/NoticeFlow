@@ -3,12 +3,14 @@ import { demoExternalEdit, type CalendarAction } from '../lib/api';
 import { DEMO } from '../lib/demo';
 import { canRetry, jobBadge } from '../lib/jobs';
 import { hasCalendarDate, type RecordRow } from '../lib/recordForm';
+import { Icon } from './Icon';
 import { RetryButton } from './RetryButton';
 
 interface Props {
   record: RecordRow;
   connected: boolean;
   disabled: boolean; // unsaved edits, or another action in flight
+  unsaved: boolean; // the edits alone, so the reason can be shown
   onAction: (action: CalendarAction, id: string) => Promise<void>;
 }
 
@@ -16,7 +18,7 @@ interface Props {
  * Calendar controls for an APPROVED record. Adding to Calendar is a second, explicit approval:
  * every button says what it will do, and nothing happens automatically.
  */
-export function CalendarPanel({ record, connected, disabled, onAction }: Props) {
+export function CalendarPanel({ record, connected, disabled, unsaved, onAction }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const link = record.calendar ?? null;
@@ -43,6 +45,8 @@ export function CalendarPanel({ record, connected, disabled, onAction }: Props) 
     }
   }
   const off = disabled || working;
+  const stale = link?.sync_status === 'synced' && (link.last_synced_version ?? 0) < record.version;
+  const blocked = unsaved && connected && (link ? link.sync_status !== 'pending' && (link.sync_status !== 'synced' || stale) : hasCalendarDate(record));
 
   let body;
   if (link?.sync_status === 'pending') {
@@ -68,10 +72,9 @@ export function CalendarPanel({ record, connected, disabled, onAction }: Props) 
       </>
     );
   } else if (link?.sync_status === 'synced') {
-    const stale = (link.last_synced_version ?? 0) < record.version;
     body = (
       <>
-        <p className="ok">✓ On your calendar{stale ? ', but this record has changed since.' : '.'}</p>
+        <p className="ok"><Icon name="check" /> On your calendar{stale ? ', but this record has changed since.' : '.'}</p>
         {stale && (
           <button type="button" disabled={off || !connected} onClick={() => run('update')} title="Change the existing event in your calendar to match this record.">
             Update the calendar event
@@ -102,6 +105,7 @@ export function CalendarPanel({ record, connected, disabled, onAction }: Props) 
     <section className="calendar" aria-label="Calendar">
       <h3>Calendar</h3>
       {body}
+      {blocked && <p className="muted small">Save your changes first.</p>}
       {error && <p role="alert" className="error">{error}</p>}
     </section>
   );

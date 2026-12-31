@@ -1,13 +1,24 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { OriginalViewer } from '../components/OriginalViewer';
+import { Icon } from '../components/Icon';
 import { RetryButton } from '../components/RetryButton';
 import { RecordCard } from '../components/RecordCard';
+import { Skeleton } from '../components/Skeleton';
 import { calendarAction, decide, getSource, googleStatus, patchRecord, type CalendarAction } from '../lib/api';
 import { canRetry, noticeBadge } from '../lib/jobs';
 import { hasCalendarDate } from '../lib/recordForm';
 
 const PROCESSING = new Set(['received', 'fetching', 'queued', 'processing']);
+
+function Toast({ tone, text, onClose }: { tone: 'ok' | 'error'; text: string; onClose: () => void }) {
+  return (
+    <div className="toast">
+      <p role={tone === 'ok' ? 'status' : 'alert'} className={tone}>{text}</p>
+      <button type="button" className="icon-button" aria-label="Dismiss message" onClick={onClose}><Icon name="close" /></button>
+    </div>
+  );
+}
 
 export function ReviewPage({ id }: { id: string }) {
   const qc = useQueryClient();
@@ -29,6 +40,13 @@ export function ReviewPage({ id }: { id: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const initialised = useRef(false);
+
+  // A result message floats over the records, so it leaves by itself; errors stay until dismissed.
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 8000);
+    return () => clearTimeout(t);
+  }, [notice]);
 
   // Pre-select the drafts that match the student's profile, once, when the records first arrive.
   useEffect(() => {
@@ -96,7 +114,7 @@ export function ReviewPage({ id }: { id: string }) {
     }
   }
 
-  if (q.isLoading) return <main><p>Loading…</p></main>;
+  if (q.isLoading) return <main><Skeleton rows={2} tall /></main>;
   if (q.isError) return <main><p role="alert" className="error">{(q.error as Error).message}</p><a href="#/">Back to the inbox</a></main>;
   const { source, attachments, records } = q.data!;
 
@@ -122,7 +140,7 @@ export function ReviewPage({ id }: { id: string }) {
   return (
     <main className="review">
       <header className="review-head">
-        <a href="#/" className="back">← Inbox</a>
+        <a href="#/" className="back"><Icon name="back" /> Inbox</a>
         <h1>{source.subject ?? 'Notice'}</h1>
         <p className="muted small">Status: <span className={`chip tone-${badge.tone}`}>{badge.text}</span>{reason && source.status !== 'failed' ? ` ${reason}` : ''}</p>
       </header>
@@ -141,8 +159,9 @@ export function ReviewPage({ id }: { id: string }) {
         <section aria-label="Extracted records" className="records">
           {records.length === 0 && source.status !== 'failed' && !PROCESSING.has(source.status) && <p className="muted">No records were extracted from this notice.</p>}
 
+          <div className="bulkbars">
           {drafts.length > 0 && (
-            <div className="bulkbar" role="group" aria-label="Bulk actions">
+            <div className={drafts.length > 1 ? 'bulkbar docked' : 'bulkbar'} role="group" aria-label="Bulk actions">
               <div className="bulk-summary">
                 <strong>{drafts.length} to review</strong>
                 {needsLook > 0 && <span className="muted small"> · {needsLook} with things to check</span>}
@@ -159,6 +178,7 @@ export function ReviewPage({ id }: { id: string }) {
                   Approve selected ({selectedIds.length})
                 </button>
                 <button type="button" className="danger" disabled={busy || selectedIds.length === 0} onClick={() => bulk('reject')}>Reject selected</button>
+                {selectedDirty && <span className="muted small">Save or undo your edits on the selected records first.</span>}
               </div>
             </div>
           )}
@@ -171,12 +191,14 @@ export function ReviewPage({ id }: { id: string }) {
                 title={calendarConnected ? 'Creates one event per record in your NoticeFlow calendar.' : 'Connect Google Calendar on the Inbox page first.'}>
                 Add all to Google Calendar ({addable.length})
               </button>
+              {!calendarConnected && <span className="muted small">Connect Google Calendar on the Inbox page first.</span>}
             </div>
           )}
 
-          <div aria-live="polite">
-            {notice && <p role="status" className="ok">{notice}</p>}
-            {error && <p role="alert" className="error">{error}</p>}
+          <div aria-live="polite" className="toasts">
+            {notice && <Toast tone="ok" text={notice} onClose={() => setNotice(null)} />}
+            {error && <Toast tone="error" text={error} onClose={() => setError(null)} />}
+          </div>
           </div>
 
           {ordered.map((r) => (

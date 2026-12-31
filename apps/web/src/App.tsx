@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { DemoBanner, DemoCalendarPanel, DemoSamples } from './components/Demo';
 import { OpsStatus } from './components/OpsStatus';
 import { RetryButton } from './components/RetryButton';
+import { Skeleton } from './components/Skeleton';
 import { connectGoogle, disconnectGoogle, googleStatus, listFailedJobs, listSources, uploadFile } from './lib/api';
 import { DEMO } from './lib/demo';
 import { canRetry, jobBadge, jobLabel, noticeBadge } from './lib/jobs';
@@ -16,12 +17,18 @@ function SignIn() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) setError(error.message);
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) setError(error.message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -30,7 +37,7 @@ function SignIn() {
       <label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="username" /></label>
       <label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" /></label>
       {error && <p role="alert" className="error">{error}</p>}
-      <button type="submit" className="primary">Sign in</button>
+      <button type="submit" className="primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
     </form>
   );
 }
@@ -157,7 +164,7 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyl
 /** Every job that stopped for good, calendar syncs included, with the reason and a way to run it again. */
 function FailedJobs() {
   const failed = useQuery({ queryKey: ['failed-jobs'], queryFn: listFailedJobs, refetchInterval: 5000 });
-  if (failed.isLoading) return <p className="muted">Loading…</p>;
+  if (failed.isLoading) return <Skeleton />;
   if (failed.isError) return <p role="alert" className="error">{failed.error.message}</p>;
   if (failed.data!.length === 0) return <p className="muted empty">Nothing needs a retry.</p>;
   return (
@@ -181,15 +188,18 @@ function Inbox({ failedOnly }: { failedOnly: boolean }) {
   const sources = useQuery({ queryKey: ['sources'], queryFn: listSources, refetchInterval: 3000 });
   const failed = useQuery({ queryKey: ['failed-jobs'], queryFn: listFailedJobs, refetchInterval: 5000 });
 
-  async function onFile(file: File | undefined) {
+  async function onFile(input: HTMLInputElement) {
+    const file = input.files?.[0];
     if (!file) return;
-    setMessage(null);
+    setMessage('Uploading…');
     try {
       const res = await uploadFile(file);
       setMessage(res.duplicate ? 'That file was already uploaded.' : 'Uploaded. Processing started.');
       await qc.invalidateQueries({ queryKey: ['sources'] });
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      input.value = ''; // lets the same file be chosen again
     }
   }
 
@@ -197,17 +207,18 @@ function Inbox({ failedOnly }: { failedOnly: boolean }) {
     <main>
       <h1>Inbox</h1>
 
-      {DEMO ? <><DemoCalendarPanel /><DemoSamples onMessage={setMessage} /></> : (
+      {/* The failed view is only about recovery, so the list comes first. */}
+      {failedOnly ? null : DEMO ? <><DemoCalendarPanel /><DemoSamples onMessage={setMessage} /></> : (
         <>
           <GooglePanel />
           <label className="dropzone">
             <span className="dz-title">Upload a notice</span>
             <span className="muted small">PDF, PNG, JPEG or WEBP, up to 20 MB</span>
-            <input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" onChange={(e) => void onFile(e.target.files?.[0])} />
+            <input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" onChange={(e) => void onFile(e.target)} />
           </label>
         </>
       )}
-      {message && <p role="status" className="note small">{message}</p>}
+      {message && !failedOnly && <p role="status" className="note small">{message}</p>}
       {sources.isError && <p role="alert" className="error">{(sources.error as Error).message}</p>}
 
       <div className="topbar">
@@ -218,6 +229,7 @@ function Inbox({ failedOnly }: { failedOnly: boolean }) {
         </nav>
       </div>
       {failedOnly ? <FailedJobs /> : <>
+      {sources.isLoading && <Skeleton rows={4} />}
       {sources.data?.length === 0 && <p className="muted empty">Nothing here yet. Upload a notice to get started.</p>}
       <ul className="sources" aria-label="Notices">
         {(sources.data ?? []).map((s) => {
@@ -248,6 +260,9 @@ export default function App() {
 }
 
 function Pages({ route }: { route: Route }) {
+  // Hash navigation keeps the scroll position, which would open a notice half-way down. Going back to the inbox keeps its place.
+  const page = route.name === 'source' ? route.id : route.name;
+  useEffect(() => { if (page !== 'inbox' && page !== 'failed') window.scrollTo(0, 0); }, [page]);
   if (route.name === 'source') return <ReviewPage key={route.id} id={route.id} />;
   return route.name === 'settings' ? <SettingsPage /> : <Inbox failedOnly={route.name === 'failed'} />;
 }

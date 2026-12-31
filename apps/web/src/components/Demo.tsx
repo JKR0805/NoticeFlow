@@ -51,7 +51,7 @@ export function DemoCalendarPanel() {
         <p className="muted small">{list.length === 0 ? 'No events yet. Approve a record, then add it to the calendar.' : `${list.length} event${list.length === 1 ? '' : 's'}. Nothing leaves this demo.`}</p>
       </div>
       {list.length > 0 && (
-        <ul className="plain-list">
+        <ul className="plain-list events">
           {list.map((e) => (
             <li key={e.id}>
               <span>{e.summary}</span>

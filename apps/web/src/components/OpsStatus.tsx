@@ -26,7 +26,7 @@ export function OpsStatus() {
         <span><span className={`dot ${worker.status === 'offline' ? 'bad-dot' : 'ok-dot'}`} aria-hidden="true" />{WORKER_TEXT[worker.status]}</span>
         <span>{waiting} waiting{active > 0 ? `, ${active} active` : ''}</span>
         {jobs.failed_archived > 0 && <span className="error">{jobs.failed_archived} failed</span>}
-        <span>{num(spend.used_today)}{spend.daily_budget !== null ? ` of ${num(spend.daily_budget)}` : ''} Neurons today</span>
+        <span className="ops-spend">{num(spend.used_today)}{spend.daily_budget !== null ? ` of ${num(spend.daily_budget)}` : ''} Neurons today</span>
       </summary>
       <div className="ops-body">
         <div className="ops-scroll">

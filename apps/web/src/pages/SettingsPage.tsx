@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { apiBaseUrl, getProfile, saveAllowlist, saveProfile, startTelegramPairing, telegramStatus, unpairTelegram, whatsappStatus } from '../lib/api';
+import { Icon } from '../components/Icon';
+import { Skeleton } from '../components/Skeleton';
 import { DEMO } from '../lib/demo';
 import { EMPTY_FORM, formFromProfile, sameProfile, toPayload, type ProfileForm } from '../lib/profileForm';
 
@@ -49,12 +51,12 @@ function ProfileSection() {
           CSE rows of a timetable that lists several branches. Rows for other branches are still shown, just not pre-selected.
         </p>
       </div>
-      {profile.isLoading && <p className="muted">Loading…</p>}
+      {profile.isLoading && <Skeleton />}
       {profile.isError && <p role="alert" className="error">{(profile.error as Error).message}</p>}
       {profile.data && (
         <form onSubmit={submit} className="settings-form">
-          <label>Institution<input value={form.institution} onChange={(e) => set('institution', e.target.value)} autoComplete="organization" /></label>
-          <label>Department<input value={form.department} onChange={(e) => set('department', e.target.value)} /></label>
+          <label className="wide">Institution<input value={form.institution} onChange={(e) => set('institution', e.target.value)} autoComplete="organization" /></label>
+          <label className="wide">Department<input value={form.department} onChange={(e) => set('department', e.target.value)} /></label>
           <label>Branch<input value={form.branch} onChange={(e) => set('branch', e.target.value)} placeholder="e.g. CSE" /></label>
           <label>Section<input value={form.section} onChange={(e) => set('section', e.target.value)} placeholder="e.g. A" /></label>
           <label>Year<input inputMode="numeric" value={form.year} onChange={(e) => set('year', e.target.value)} placeholder="e.g. 3" /></label>
@@ -190,7 +192,7 @@ function WhatsappSection() {
               {s.allowlist.map((n) => (
                 <li key={n} className="chip tone-ok">
                   +{n}
-                  <button type="button" className="chip-x" aria-label={`Remove ${n}`} disabled={busy} onClick={() => void save(s.allowlist.filter((x) => x !== n))}>×</button>
+                  <button type="button" className="chip-x" aria-label={`Remove ${n}`} disabled={busy} onClick={() => void save(s.allowlist.filter((x) => x !== n))}><Icon name="close" /></button>
                 </li>
               ))}
             </ul>

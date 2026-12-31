@@ -113,7 +113,7 @@ export function RecordCard({ record, selected, busy, onSelect, onDirtyChange, on
           </label>
         )}
         <span className={`chip ${record.status}`}>{record.status === 'approved' && record.version > 1 ? 'approved (edited)' : record.status}</span>
-        {dim && <span className="chip muted-chip" title="This row names a different branch, section or semester than your profile">other branch</span>}
+        {dim && <span className="chip muted-chip">other branch</span>}
         <label className="sr-only" htmlFor={id('type')}>Type</label>
         <select id={id('type')} value={form.record_type} disabled={locked} onChange={(e) => setForm((f) => remapKind(f, e.target.value as RecordType))}>
           {RECORD_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
@@ -121,6 +121,8 @@ export function RecordCard({ record, selected, busy, onSelect, onDirtyChange, on
         <label className="sr-only" htmlFor={id('title')}>Title</label>
         <input id={id('title')} className="grow" value={form.title} disabled={locked} onChange={(e) => set('title', e.target.value)} />
       </header>
+
+      {dim && <p className="muted small">This row names a different branch, section or semester than your profile.</p>}
 
       {(current || currentDue || record.raw_date_text) && (
         <p className="muted small">
@@ -131,10 +133,10 @@ export function RecordCard({ record, selected, busy, onSelect, onDirtyChange, on
 
       <div className="fields">
         <label>Subject / course<input value={form.subject_or_course} disabled={locked} onChange={(e) => set('subject_or_course', e.target.value)} /></label>
+        <label>Location<input value={form.location} disabled={locked} onChange={(e) => set('location', e.target.value)} /></label>
         <label>Branch<input value={form.branch} disabled={locked} onChange={(e) => set('branch', e.target.value)} /></label>
         <label>Section<input value={form.section} disabled={locked} onChange={(e) => set('section', e.target.value)} /></label>
         <label>Semester<input inputMode="numeric" value={form.semester} disabled={locked} onChange={(e) => set('semester', e.target.value)} /></label>
-        <label>Location<input value={form.location} disabled={locked} onChange={(e) => set('location', e.target.value)} /></label>
       </div>
 
       <fieldset className="dates" disabled={locked}>
@@ -186,9 +188,10 @@ export function RecordCard({ record, selected, busy, onSelect, onDirtyChange, on
       {(formError || error) && <p role="alert" className="error">{formError || error}</p>}
 
       {record.status === 'approved' && (
-        <CalendarPanel record={record} connected={calendarConnected} disabled={dirty || timeUnset || busy} onAction={onCalendar} />
+        <CalendarPanel record={record} connected={calendarConnected} disabled={dirty || timeUnset || busy} unsaved={dirty && !timeUnset} onAction={onCalendar} />
       )}
 
+      {record.status === 'draft' && dirty && !timeUnset && <p className="muted small">Save your changes first, then approve.</p>}
       {!locked && (
         <footer className="rec-actions">
           <button type="button" onClick={save} disabled={!dirty || timeUnset || saving || busy}>{saving ? 'Saving…' : 'Save changes'}</button>

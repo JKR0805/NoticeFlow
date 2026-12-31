@@ -28,7 +28,7 @@ test('shows the original next to grounded records and flags an ambiguous date', 
   await page.getByText(/Where this came from/).click();
   await expect(page.getByText('Last date of submission: 04/05/2027 by 5:00 PM')).toBeVisible();
 
-  await page.getByRole('link', { name: '← Inbox' }).click();
+  await page.getByRole('main').getByRole('link', { name: 'Inbox' }).click();
   await open(page, /Assignment 2 notice/);
   const image = page.locator('img.viewer-img');
   await expect(image).toBeVisible();
@@ -85,7 +85,7 @@ test('approving a record and adding it to the calendar are two decisions; an out
   await card.getByRole('button', { name: 'Update the calendar event' }).click();
   await expect(card).toContainText('Which version should win?');
   await card.getByRole('button', { name: 'Overwrite with this record' }).click();
-  await expect(card).toContainText('✓ On your calendar.');
+  await expect(card).toContainText('On your calendar.');
 });
 
 test('starts a fresh workspace when the old one is gone', async ({ page }) => {
