@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import psycopg
+import psycopg.sql
 from psycopg.types.json import Jsonb
 
 
@@ -41,3 +42,13 @@ def archive(conn: psycopg.Connection, queue: str, msg_id: int) -> None:
 
 def set_vt(conn: psycopg.Connection, queue: str, msg_id: int, seconds: int) -> None:
     conn.execute("select pgmq.set_vt(%s::text, %s::bigint, %s::integer)", (queue, msg_id, seconds))
+
+
+def release(conn: psycopg.Connection, queue: str, msg_id: int) -> None:
+    """Hand an interrupted message back at once and do not count the attempt: a deploy is not the document's fault."""
+    conn.execute(
+        psycopg.sql.SQL("update pgmq.{} set vt = clock_timestamp(), read_ct = greatest(read_ct - 1, 0) where msg_id = %s").format(
+            psycopg.sql.Identifier(f"q_{queue}")
+        ),
+        (msg_id,),
+    )

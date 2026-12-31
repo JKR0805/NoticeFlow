@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import time
 from typing import Any
 
@@ -18,8 +19,11 @@ from ..extraction.backfill import add_date_evidence, backfill_dates, verify_evid
 from ..extraction.ground import ground_records
 from ..extraction.parse import parse_model_output, validate_records
 from ..extraction.prompt import build_prompt, build_repair_prompt
+from ..logs import stage
+from ..shutdown import ShutdownRequested
 from .base import PageInput, ProviderResult, QuotaExhausted, seconds_to_utc_midnight
 
+log = logging.getLogger("noticeflow.pipeline")
 API_BASE = "https://api.cloudflare.com/client/v4"
 QUOTA_ERROR_CODE = 4006  # "you have used up your daily free allocation of ... neurons"
 
@@ -97,6 +101,10 @@ class CloudflareProvider:
                 self.usage["requests"] += 1
                 self.usage["neurons"] += TIMEOUT_NEURONS
             raise ProviderError(f"Cloudflare request failed: {type(err).__name__}") from None  # no URL/headers in the message
+        except ShutdownRequested:
+            self.usage["requests"] += 1  # interrupted by a deploy: Cloudflare most likely still finishes and bills it
+            self.usage["neurons"] += TIMEOUT_NEURONS
+            raise
 
         if resp.status_code == 429:
             raise QuotaExhausted(_retry_after(resp))
@@ -170,7 +178,8 @@ class CloudflareProvider:
                 continue  # nothing to send
             started = time.monotonic()
             prompt = build_prompt(page.page_number, page.native_text, page.ocr_text, page.note)
-            text = self._run(prompt, page.image_png)
+            with stage(log, "vision" if page.image_png is not None else "text_model", page=page.page_number):
+                text = self._run(prompt, page.image_png)
             if looks_elided(text):
                 raise PermanentFailure(INCOMPLETE)
             try:
@@ -186,7 +195,7 @@ class CloudflareProvider:
                 except ModelOutputError:
                     raise PermanentFailure(UNREADABLE) from None
                 if not page_records and '"title"' in first:
-                    raise PermanentFailure(UNREADABLE)
+                    raise PermanentFailure(UNREADABLE) from None
             # Check the output against the page's own text: native layer (strict) or local OCR (lenient).
             page_text = page.native_text or page.ocr_text
             if page_text and page.note:

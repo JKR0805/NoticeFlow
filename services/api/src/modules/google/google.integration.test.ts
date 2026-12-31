@@ -9,7 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../app.js';
 import { decryptToken, signState } from '../../crypto/tokens.js';
 import { createDb } from '../../db/client.js';
-import { TEST_DB_URL } from '../../test/testDb.js';
+import { TEST_DB_URL, requireDb } from '../../test/testDb.js';
 import { FakeGoogle } from '../../test/fakeGoogle.js';
 import { tokenAad } from '../calendar/client.js';
 import { CalendarApi, GOOGLE_ENDPOINTS, GoogleOAuth } from '../calendar/google.js';
@@ -29,7 +29,7 @@ async function probe(): Promise<boolean> {
     await close().catch(() => undefined);
   }
 }
-const available = await probe();
+const available = requireDb(await probe());
 
 const SCOPE = 'https://www.googleapis.com/auth/calendar.app.created';
 const WEB = 'http://web.test';

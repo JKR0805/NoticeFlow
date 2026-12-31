@@ -12,6 +12,8 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+Day = date  # `Resolved` has a field called `date`, which would hide the type inside the class
+
 _MONTHS = {
     "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3, "april": 4, "apr": 4,
     "may": 5, "june": 6, "jun": 6, "july": 7, "jul": 7, "august": 8, "aug": 8,
@@ -52,8 +54,8 @@ class Warn:
 
 @dataclass
 class Resolved:
-    date: date | None = None
-    end_date: date | None = None
+    date: Day | None = None
+    end_date: Day | None = None
     start_time: time | None = None
     end_time: time | None = None
     warnings: list[Warn] = field(default_factory=list)

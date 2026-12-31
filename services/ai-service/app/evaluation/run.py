@@ -14,6 +14,7 @@ import mimetypes
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from ..config import get_settings
@@ -84,7 +85,8 @@ def main() -> int:
     )
     print(f"vision={provider.model}  text={provider.text_model}  pdf_vision={args.pdf_vision}  budget={args.max_neurons:.0f} neurons")
 
-    rows, spent, stopped = [], 0.0, False
+    rows: list[dict[str, Any]] = []
+    spent, stopped = 0.0, False
     for path, spec in load_cases(args.only):
         for rep in range(1, args.repeat + 1):
             if spent >= args.max_neurons:

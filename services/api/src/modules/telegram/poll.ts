@@ -1,6 +1,7 @@
 import { handleUpdate, type TgDeps } from './handler.js';
 import { parseUpdate } from './parse.js';
 import { loadState, patchState } from './state.js';
+import { withContext } from '../../context.js';
 import { sleep } from '../../queue/retry.js';
 
 const MAX_UPDATE_ATTEMPTS = 3;
@@ -22,7 +23,7 @@ export async function runTelegramPoller(d: TgDeps & { maxVoiceSeconds: number },
         const parsed = parseUpdate(raw, d.maxVoiceSeconds);
         if (parsed) {
           try {
-            await handleUpdate(d, parsed);
+            await withContext({ request_id: `tg-update-${updateId}`, stage: 'upload' }, () => handleUpdate(d, parsed));
           } catch (err) {
             // Transient trouble (database down): retry the same update. A poison update is skipped after a few tries.
             if (++attempts < MAX_UPDATE_ATTEMPTS) throw err;

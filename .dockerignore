@@ -1,0 +1,23 @@
+# Everything is excluded; only what an image needs is let in. Secrets (.env) can therefore never be copied by accident.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!apps
+!packages
+!services
+!tests/evaluation/golden
+**/node_modules
+**/dist
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/.env
+**/.env.*
+**/*.log
+**/.impeccable
+**/playwright-report
+**/test-results

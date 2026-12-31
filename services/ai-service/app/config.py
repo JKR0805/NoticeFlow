@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     enabled_providers: str = "stub"
     stub_emit_sample: bool = False  # dev only: make the stub return one sample exam record
     max_ai_pages: int = 10  # hard cap on pages sent to a model per source
-    # "always": image + text for every page (default: 100% on the golden set and cheapest, see CLAUDE.md);
+    # "always": image + text for every page (default: 100% on the golden set and cheapest);
     # "auto": text-only for pages that have a text layer.
     pdf_vision: str = "always"
     ocr_enabled: bool = True  # local OCR for image pages: grounding, evidence checks, date backfill
@@ -45,4 +45,4 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()  # type: ignore[call-arg]
+    return Settings()

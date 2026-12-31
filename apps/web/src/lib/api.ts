@@ -1,8 +1,11 @@
+import { DEMO, demoToken, forgetDemoToken } from './demo';
+import type { FailedJob, JobStatus, JobView } from './jobs';
 import { supabase } from './supabase';
 import type { Profile } from './profileForm';
 import type { RecordRow } from './recordForm';
 
-const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:4000';
+// The demo is served by its own API, so its requests are same-origin.
+const API_URL = DEMO ? '' : ((import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:4000');
 
 export interface SourceRow {
   id: string;
@@ -11,24 +14,36 @@ export interface SourceRow {
   status: string;
   status_detail: string | null;
   created_at: string;
-  job: { status: string; attempts: number; last_error: string | null } | null;
+  job: JobView | null;
   records: Partial<Record<'draft' | 'approved' | 'rejected' | 'superseded', number>>;
 }
 
 export interface AttachmentRow { id: string; original_filename: string | null; mime_type: string; file_size: number; page_count: number | null }
 export interface SourceDetail {
-  source: Omit<SourceRow, 'job' | 'records'>;
+  source: Omit<SourceRow, 'records'>;
   attachments: AttachmentRow[];
   records: RecordRow[];
 }
 export interface DecideResult { updated: string[]; skipped: { id: string; reason: string }[] }
 export interface HistoryItem { kind: 'decision' | 'edit'; action: string; note?: string | null; diff?: Record<string, { old: unknown; new: unknown }> | null; at: string }
 
-async function authHeader(): Promise<Record<string, string>> {
+async function accessToken(): Promise<string> {
+  if (DEMO) return demoToken(API_URL);
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   if (!token) throw new Error('not signed in');
-  return { Authorization: `Bearer ${token}` };
+  return token;
+}
+
+async function send(path: string, init: { method: string; headers?: Record<string, string>; body?: BodyInit }): Promise<Response> {
+  const attempt = async (token: string) => fetch(`${API_URL}${path}`, { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } });
+  const token = await accessToken();
+  const res = await attempt(token);
+  if (!DEMO || res.status !== 401) return res;
+  // The demo resets itself: this workspace is gone, so start a fresh one. Links into the old one no longer exist.
+  forgetDemoToken(token);
+  window.location.hash = '#/';
+  return attempt(await accessToken());
 }
 
 async function parse<T>(res: Response): Promise<T> {
@@ -40,8 +55,7 @@ async function parse<T>(res: Response): Promise<T> {
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { ...(await authHeader()), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) };
-  return parse<T>(await fetch(`${API_URL}${path}`, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined }));
+  return parse<T>(await send(path, body === undefined ? { method } : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
 }
 
 export const listSources = async () => (await call<{ sources: SourceRow[] }>('GET', '/api/sources')).sources;
@@ -52,6 +66,24 @@ export const patchRecord = (id: string, patch: Record<string, unknown>) =>
 export const decide = (ids: string[], action: 'approve' | 'reject', note?: string) =>
   call<DecideResult>('POST', '/api/records/decide', { ids, action, ...(note ? { note } : {}) });
 export const getHistory = async (id: string) => (await call<{ history: HistoryItem[] }>('GET', `/api/records/${id}/history`)).history;
+
+export const listFailedJobs = async () => (await call<{ jobs: FailedJob[] }>('GET', '/api/jobs/failed')).jobs;
+export const retryJob = async (id: string) => (await call<{ job: JobView }>('POST', `/api/jobs/${id}/retry`)).job;
+
+export interface QueueDepth { queue: string; pending: number; in_flight: number; scheduled: number; archived: number; oldest_pending_age_seconds: number | null }
+export interface OpsStatusData {
+  version: string; queues: QueueDepth[]; jobs: Record<JobStatus, number>;
+  worker: { status: 'online' | 'offline' | 'simulated'; last_seen_at: string | null; age_seconds: number | null; provider: string | null; version: string | null; busy: boolean };
+  spend: { unit: string; used_today: number; daily_budget: number | null; remaining: number | null; requests_today: number; failed_attempts_today: number; voice_jobs_today: number };
+}
+export const opsStatus = () => call<OpsStatusData>('GET', '/api/ops/status');
+
+// Demo build only; the private API does not have these routes.
+export interface DemoEvent { id: string; summary: string; start: { date?: string; dateTime?: string; timeZone?: string } }
+export const demoSamples = async () => (await call<{ samples: { id: string; label: string }[] }>('GET', '/api/demo/samples')).samples;
+export const addDemoSample = (id: string) => call<{ source_id: string; duplicate?: boolean }>('POST', '/api/demo/samples', { id });
+export const demoCalendar = async () => (await call<{ events: DemoEvent[] }>('GET', '/api/demo/calendar')).events;
+export const demoExternalEdit = (recordId: string) => call<{ edited: true }>('POST', '/api/demo/calendar/external-edit', { record_id: recordId });
 
 export const getProfile = async () => (await call<{ profile: Profile }>('GET', '/api/profile')).profile;
 export const saveProfile = async (profile: Profile) => (await call<{ profile: Profile }>('PUT', '/api/profile', profile)).profile;
@@ -85,5 +117,5 @@ export async function calendarAction(action: CalendarAction, recordIds: string[]
 export async function uploadFile(file: File): Promise<{ source_id: string; duplicate?: boolean }> {
   const form = new FormData();
   form.append('file', file);
-  return parse(await fetch(`${API_URL}/api/uploads`, { method: 'POST', headers: await authHeader(), body: form }));
+  return parse(await send('/api/uploads', { method: 'POST', body: form }));
 }

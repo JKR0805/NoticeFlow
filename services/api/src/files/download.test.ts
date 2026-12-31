@@ -5,7 +5,8 @@ const stream = (chunks: Uint8Array[], failAfter?: number) =>
   new ReadableStream<Uint8Array>({
     start(c) {
       chunks.forEach((x, i) => { if (failAfter !== undefined && i >= failAfter) return; c.enqueue(x); });
-      failAfter === undefined ? c.close() : c.error(new Error('connection reset'));
+      if (failAfter === undefined) c.close();
+      else c.error(new Error('connection reset'));
     },
   });
 const res = (body: ReadableStream<Uint8Array> | null, headers: Record<string, string> = {}) => new Response(body, { headers });

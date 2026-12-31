@@ -9,7 +9,7 @@ import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { encryptToken } from '../../crypto/tokens.js';
 import { createDb } from '../../db/client.js';
-import { TEST_DB_URL } from '../../test/testDb.js';
+import { TEST_DB_URL, requireDb } from '../../test/testDb.js';
 import { handleCalendarMessage, type CalendarDeps } from '../../queue/calendar.js';
 import { readVisible } from '../../test/queueHelpers.js';
 import { FakeGoogle } from '../../test/fakeGoogle.js';
@@ -34,7 +34,7 @@ async function probe(): Promise<boolean> {
     await close().catch(() => undefined);
   }
 }
-const available = await probe();
+const available = requireDb(await probe());
 
 const QUEUE = 'calendar_actions_test' as const;
 const CAL = 'cal-1';
@@ -47,7 +47,6 @@ describe.skipIf(!available)('Calendar sync (integration, fake Google)', () => {
   let uid = '';
   let fake: FakeGoogle;
   let deps: CalendarDeps;
-  let sourceId = '';
 
   const oauth = () => new GoogleOAuth({ clientId: 'cid', clientSecret: 'secret', redirectUri: 'http://localhost/cb', scope: 'scope' }, fake.fetch, GOOGLE_ENDPOINTS);
   const makeDeps = (): CalendarDeps => ({

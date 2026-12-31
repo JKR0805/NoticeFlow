@@ -17,7 +17,8 @@ coverage/
 
 tests/evaluation/reports/
 
-# Local assistant/tool state (kept on this machine only)
 .claude/
 CLAUDE.md
 .impeccable/
+playwright-report/
+test-results/

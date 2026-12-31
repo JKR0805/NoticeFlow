@@ -43,6 +43,8 @@ export function RecordCard({ record, selected, busy, onSelect, onDirtyChange, on
     setForm(formFromRecord(record));
     setPlaceholders(new Set());
     setError(null);
+    // A refetch returns a new object with the same content; depending on `record` itself would discard unsaved edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [record.id, record.updated_at, record.version]);
 
   const isDue = DUE_TYPES.has(form.record_type);

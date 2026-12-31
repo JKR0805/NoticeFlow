@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { OriginalViewer } from '../components/OriginalViewer';
+import { RetryButton } from '../components/RetryButton';
 import { RecordCard } from '../components/RecordCard';
 import { calendarAction, decide, getSource, googleStatus, patchRecord, type CalendarAction } from '../lib/api';
+import { canRetry, noticeBadge } from '../lib/jobs';
 import { hasCalendarDate } from '../lib/recordForm';
 
 const PROCESSING = new Set(['received', 'fetching', 'queued', 'processing']);
@@ -98,6 +100,8 @@ export function ReviewPage({ id }: { id: string }) {
   if (q.isError) return <main><p role="alert" className="error">{(q.error as Error).message}</p><a href="#/">Back to the inbox</a></main>;
   const { source, attachments, records } = q.data!;
 
+  const badge = noticeBadge(source.status, source.job);
+  const reason = source.job?.last_error_message ?? source.status_detail;
   const drafts = records.filter((r) => r.status === 'draft');
   const needsLook = drafts.filter((r) => r.warnings.length > 0).length;
   const selectedIds = drafts.filter((r) => selected.has(r.id)).map((r) => r.id);
@@ -120,17 +124,22 @@ export function ReviewPage({ id }: { id: string }) {
       <header className="review-head">
         <a href="#/" className="back">← Inbox</a>
         <h1>{source.subject ?? 'Notice'}</h1>
-        <p className="muted small">Status: {source.status}{source.status_detail ? ` — ${source.status_detail}` : ''}</p>
+        <p className="muted small">Status: <span className={`chip tone-${badge.tone}`}>{badge.text}</span>{reason && source.status !== 'failed' ? ` ${reason}` : ''}</p>
       </header>
 
       {PROCESSING.has(source.status) && <p role="status" className="muted">This notice is still being processed. Records will appear here automatically.</p>}
-      {source.status === 'failed' && <p role="alert" className="error">Processing failed{source.status_detail ? `: ${source.status_detail}` : ''}.</p>}
+      {source.status === 'failed' && (
+        <div className="panel">
+          <p role="alert" className="error">Processing failed: {reason ?? 'unknown error'}</p>
+          {canRetry(source.job) && <RetryButton job={source.job} label="Retry this notice" />}
+        </div>
+      )}
 
       <div className="review-grid">
         <OriginalViewer attachments={attachments} />
 
         <section aria-label="Extracted records" className="records">
-          {records.length === 0 && !PROCESSING.has(source.status) && <p className="muted">No records were extracted from this notice.</p>}
+          {records.length === 0 && source.status !== 'failed' && !PROCESSING.has(source.status) && <p className="muted">No records were extracted from this notice.</p>}
 
           {drafts.length > 0 && (
             <div className="bulkbar" role="group" aria-label="Bulk actions">

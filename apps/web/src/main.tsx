@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { DEMO } from './lib/demo';
 import './styles.css';
 
 const root = createRoot(document.getElementById('root')!);
-const missing = ['VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY'].filter((k) => !import.meta.env[k]);
+const missing = DEMO ? [] : ['VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY'].filter((k) => !import.meta.env[k]);
 
 if (missing.length > 0) {
   // Without these the sign-in client cannot be created and the app would otherwise show nothing at all.

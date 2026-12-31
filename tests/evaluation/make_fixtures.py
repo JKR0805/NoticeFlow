@@ -197,7 +197,7 @@ def text_pdf(path: Path, pages: list[list[str]], fontsize: int = 11) -> None:
 
 
 # Dates as COLUMNS and branches as ROWS, with stacked electives, "---" for no exam and photo-style skew: the layout
-# real university timetables use (the 11B vision model gave up on one; see CLAUDE.md). All subjects are invented.
+# real university timetables use (the 11B vision model gave up on one). All subjects are invented.
 TRANSPOSED_DATES = ["3rd December 2026", "5th December 2026", "8th December 2026", "10th December 2026", "12th December 2026"]
 TRANSPOSED = {
     "MECH": [["Thermodynamics"], ["Fluid Mechanics"], ["Machine Design"], ["Robotics", "Composite Materials"], []],

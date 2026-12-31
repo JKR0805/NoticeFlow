@@ -1,6 +1,7 @@
 """Pure retry policy (mirrors services/api/src/queue/retry.ts)."""
 import random as _random
-from typing import Callable, Literal
+from collections.abc import Callable
+from typing import Literal
 
 Decision = Literal["process", "dead_letter"]
 

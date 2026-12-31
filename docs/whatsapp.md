@@ -6,7 +6,7 @@ Cloud API**. During the first live test, Meta disabled the NoticeFlow app and it
 likely triggers are the two policy questions this guide always warned about (below).
 
 The code is still in the repository, fully tested against a fake Meta, and does nothing unless
-`WHATSAPP_WEBHOOK_ENABLED=true`. Uploads are the supported way to get notices in today; a Telegram bot (plan §8A) is next.
+`WHATSAPP_WEBHOOK_ENABLED=true`. Uploads and the [Telegram bot](telegram.md) are the supported ways in.
 
 Do **not** create new Meta apps, business accounts or numbers to get around the decision: that is evading an
 enforcement action and can get your personal Facebook/WhatsApp accounts restricted too. If you want to contest

@@ -134,6 +134,19 @@ class ExtractionResultMessage(BaseModel):
     extraction_run_id: UUID | None = None
     status: Status
     error: str | None = None
+    error_code: Annotated[
+        str | None,
+        Field(
+            description='Stable machine-readable reason, with status failed or waiting_quota',
+            pattern='^[a-z0-9_]{1,40}$',
+        ),
+    ] = None
+    request_id: Annotated[
+        str | None,
+        Field(
+            description='Copied from the job message', pattern='^[A-Za-z0-9_-]{8,64}$'
+        ),
+    ] = None
     retry_after_seconds: Annotated[int | None, Field(ge=0)] = None
     schema_version: Literal['1.1']
     records: list[NoticeRecordDraft]

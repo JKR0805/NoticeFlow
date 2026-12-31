@@ -9,7 +9,7 @@ import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app.js';
 import { createDb } from '../../db/client.js';
-import { TEST_DB_URL } from '../../test/testDb.js';
+import { TEST_DB_URL, requireDb } from '../../test/testDb.js';
 import type { ObjectStore } from '../../storage.js';
 
 
@@ -28,7 +28,7 @@ async function probe(): Promise<boolean> {
     await close().catch(() => undefined);
   }
 }
-const available = await probe();
+const available = requireDb(await probe());
 
 describe.skipIf(!available)('records API (integration)', () => {
   const marker = `TEST-${randomUUID().slice(0, 8)}`;

@@ -11,8 +11,9 @@
     "source_id": { "type": "string", "format": "uuid" },
     "user_id": { "type": "string", "format": "uuid" },
     "job_type": {
-      "enum": ["PROCESS_SOURCE", "FETCH_WHATSAPP_MEDIA", "FETCH_TELEGRAM_FILE", "PARSE_EMAIL", "CALENDAR_CREATE", "CALENDAR_PATCH"]
+      "enum": ["PROCESS_SOURCE", "FETCH_WHATSAPP_MEDIA", "FETCH_TELEGRAM_FILE", "PARSE_EMAIL", "CALENDAR_CREATE", "CALENDAR_PATCH", "CALENDAR_REFRESH"]
     },
-    "schema_version": { "const": "1.1" }
+    "schema_version": { "const": "1.1" },
+    "request_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$", "description": "Correlates log lines across Node and Python" }
   }
 }

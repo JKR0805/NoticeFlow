@@ -1,13 +1,16 @@
 """Bytes + MIME type -> PageInput list. Shared by the worker pipeline and the evaluation harness."""
 from __future__ import annotations
 
+import logging
+
 from .errors import PermanentFailure
 from .image.preprocess import prepare_image
+from .logs import stage
 from .ocr.engine import ocr_text
 from .pdf.render import render_pdf_pages
 from .providers.base import PageInput
 
-
+log = logging.getLogger("noticeflow.pipeline")
 MAX_TEXT_CHARS = 20_000
 MAX_NOTE_CHARS = 1_000
 
@@ -44,5 +47,6 @@ def pages_from_file(
     if ocr:
         for p in pages:
             if p.image_png is not None and not p.native_text:
-                p.ocr_text = ocr_text(p.image_png)
+                with stage(log, "ocr", page=p.page_number):
+                    p.ocr_text = ocr_text(p.image_png)
     return pages

@@ -13,6 +13,11 @@ export interface JobMessage {
     | "FETCH_TELEGRAM_FILE"
     | "PARSE_EMAIL"
     | "CALENDAR_CREATE"
-    | "CALENDAR_PATCH";
+    | "CALENDAR_PATCH"
+    | "CALENDAR_REFRESH";
   schema_version: "1.1";
+  /**
+   * Correlates log lines across Node and Python
+   */
+  request_id?: string;
 }

@@ -1,6 +1,9 @@
 import { useState } from 'react';
-import type { CalendarAction } from '../lib/api';
+import { demoExternalEdit, type CalendarAction } from '../lib/api';
+import { DEMO } from '../lib/demo';
+import { canRetry, jobBadge } from '../lib/jobs';
 import { hasCalendarDate, type RecordRow } from '../lib/recordForm';
+import { RetryButton } from './RetryButton';
 
 interface Props {
   record: RecordRow;
@@ -29,11 +32,22 @@ export function CalendarPanel({ record, connected, disabled, onAction }: Props) 
       setWorking(false);
     }
   }
+  const [edited, setEdited] = useState(false);
+  async function simulateEdit() {
+    setError(null);
+    try {
+      await demoExternalEdit(record.id);
+      setEdited(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Something went wrong');
+    }
+  }
   const off = disabled || working;
 
   let body;
   if (link?.sync_status === 'pending') {
-    body = <p role="status" className="muted">Adding to your calendar…</p>;
+    const badge = jobBadge(link.job);
+    body = <p role="status" className="muted">Syncing with your calendar… {badge && badge.tone === 'warn' && <span className={`chip tone-${badge.tone}`}>{badge.text}</span>}</p>;
   } else if (link?.sync_status === 'conflict') {
     body = (
       <>
@@ -48,7 +62,9 @@ export function CalendarPanel({ record, connected, disabled, onAction }: Props) 
     body = (
       <>
         <p role="alert" className="error">Could not add to your calendar: {link.last_error ?? 'unknown error'}</p>
-        <button type="button" disabled={off || !connected} onClick={() => run('create')}>Try again</button>
+        {/* Links from before jobs were tracked have no job to retry: ask for the sync again instead. */}
+        {canRetry(link.job) ? <RetryButton job={link.job} disabled={off || !connected} label="Retry calendar sync" />
+          : <button type="button" disabled={off || !connected} onClick={() => run('create')}>Try again</button>}
       </>
     );
   } else if (link?.sync_status === 'synced') {
@@ -61,6 +77,12 @@ export function CalendarPanel({ record, connected, disabled, onAction }: Props) 
             Update the calendar event
           </button>
         )}
+        {DEMO && !edited && (
+          <button type="button" className="ghost" disabled={off} onClick={() => void simulateEdit()} title="Pretend someone changed this event in Google Calendar. The next update from here is then stopped as a conflict.">
+            Simulate a change made in Google Calendar
+          </button>
+        )}
+        {edited && <p className="muted small">The event was changed in the simulated calendar. Edit and save this record, then update the event to see the conflict check.</p>}
       </>
     );
   } else if (!hasCalendarDate(record)) {

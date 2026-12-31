@@ -4,9 +4,9 @@
  */
 
 /** The file cannot be obtained and retrying will not help (expired/unknown file, rejected token, too large). */
-export class PermanentMediaError extends Error {}
+export class PermanentMediaError extends Error { readonly jobErrorCode = 'file_unavailable'; }
 /** Temporary trouble (network, 5xx, 429). Safe to retry. */
-export class TransientMediaError extends Error {}
+export class TransientMediaError extends Error { readonly jobErrorCode = 'download_failed'; }
 
 /** Read a response body with a hard cap: refuses a declared oversize file, and stops reading as soon as the limit is passed. */
 export async function readCapped(res: Response, maxBytes: number): Promise<Buffer> {

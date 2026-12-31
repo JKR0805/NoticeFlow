@@ -5,7 +5,7 @@ import { normalizeForms, validateDateFields, type EditPatch } from './validate.j
 /**
  * Record decisions and edits (plan §14).
  *
- * INVARIANT (CLAUDE.md #1, #2): nothing here talks to Calendar or any external service. Approving a
+ * INVARIANT: nothing here talks to Calendar or any external service. Approving a
  * record only changes its status and writes an audit row; Calendar sync is a separate, later approval.
  * Every query is scoped by user_id (Node bypasses RLS).
  */

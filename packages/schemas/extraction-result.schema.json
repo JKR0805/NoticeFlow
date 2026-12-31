@@ -13,6 +13,8 @@
     "extraction_run_id": { "type": ["string", "null"], "format": "uuid" },
     "status": { "enum": ["complete", "failed", "waiting_quota"] },
     "error": { "type": ["string", "null"] },
+    "error_code": { "type": "string", "pattern": "^[a-z0-9_]{1,40}$", "description": "Stable machine-readable reason, with status failed or waiting_quota" },
+    "request_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$", "description": "Copied from the job message" },
     "retry_after_seconds": { "type": ["integer", "null"], "minimum": 0 },
     "schema_version": { "const": "1.1" },
     "records": {

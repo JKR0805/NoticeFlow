@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../../db/client.js';
-import { sendMessage, type QueueName } from '../../queue/client.js';
+import type { QueueName } from '../../queue/client.js';
+import { enqueueJob } from '../../queue/jobs.js';
 import type { InboundMessage } from './parse.js';
 
 /**
@@ -70,14 +71,11 @@ export async function ingestMessage(
       return 'unsupported';
     }
 
-    const jobId = randomUUID();
-    const common = { job_id: jobId, source_id: sourceId, user_id: userId, schema_version: SCHEMA_VERSION };
+    const common = { source_id: sourceId, user_id: userId, schema_version: SCHEMA_VERSION };
 
     if (msg.kind === 'text') {
       await trx.insertInto('source_items').values({ ...base, subject: snippet(msg.text, `${ch.label} message`), body_text: msg.text, status: 'queued' }).execute();
-      await trx.insertInto('processing_jobs').values({ id: jobId, user_id: userId, source_id: sourceId, job_type: 'PROCESS_SOURCE', status: 'queued' }).execute();
-      const msgId = await sendMessage(trx, queues.processSource, { ...common, job_type: 'PROCESS_SOURCE' });
-      await trx.updateTable('processing_jobs').set({ queue_msg_id: msgId }).where('id', '=', jobId).where('user_id', '=', userId).execute();
+      await enqueueJob(trx, { userId, sourceId, type: 'PROCESS_SOURCE', queue: queues.processSource, message: { ...common, job_type: 'PROCESS_SOURCE' } });
       await linkReceipt();
       return 'text_queued';
     }
@@ -85,11 +83,10 @@ export async function ingestMessage(
     // media: record it and queue the download. The file itself is fetched later, outside this request.
     const label = msg.media!.filename ?? snippet(msg.text, `${ch.label} ${msg.type}`);
     await trx.insertInto('source_items').values({ ...base, subject: label, body_text: msg.text, status: 'fetching' }).execute();
-    await trx.insertInto('processing_jobs').values({ id: jobId, user_id: userId, source_id: sourceId, job_type: ch.jobType, status: 'queued' }).execute();
-    const msgId = await sendMessage(trx, queues.ingest, {
-      ...common, kind: ch.kind, media_id: msg.media!.id, filename: msg.media!.filename,
+    await enqueueJob(trx, {
+      userId, sourceId, type: ch.jobType, queue: queues.ingest,
+      message: { ...common, kind: ch.kind, media_id: msg.media!.id, filename: msg.media!.filename },
     });
-    await trx.updateTable('processing_jobs').set({ queue_msg_id: msgId }).where('id', '=', jobId).where('user_id', '=', userId).execute();
     await linkReceipt();
     return 'media_queued';
   });

@@ -1,3 +1,4 @@
+import type { JobView } from './jobs';
 import { isoToLocalInput, localInputToIso } from './time';
 
 export const RECORD_TYPES = ['exam', 'class', 'assignment', 'task', 'opportunity', 'course', 'announcement', 'deadline'] as const;
@@ -18,7 +19,7 @@ export interface RecordRow {
   version: number; created_at: string; updated_at: string; evidence?: Evidence[];
   calendar?: CalendarLink | null;
 }
-export interface CalendarLink { sync_status: 'pending' | 'synced' | 'failed' | 'conflict'; last_error: string | null; last_synced_version: number | null }
+export interface CalendarLink { sync_status: 'pending' | 'synced' | 'failed' | 'conflict'; last_error: string | null; last_synced_version: number | null; job?: JobView | null }
 
 /** Does this record have the date its type needs? (deadlines use due_*, everything else start_*). Mirrors the API. */
 export function hasCalendarDate(r: Pick<RecordRow, 'record_type' | 'start_at' | 'start_date' | 'due_at' | 'due_date'>): boolean {

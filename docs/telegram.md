@@ -61,7 +61,7 @@ reminders and the daily digest, and an "I heard: …" echo of voice notes.
 6. Send the bot a text, then a photo, a PDF and a voice note.
 
 Only **one** process may poll a bot at a time. If you see `telegram polling failed` with a 409 conflict in the log, another
-copy of the API is running: stop it (see the process gotcha in CLAUDE.md).
+copy of the API is running: stop it (stopping a terminal task can leave its child `node` process running).
 
 ## Troubleshooting
 

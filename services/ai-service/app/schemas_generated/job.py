@@ -4,10 +4,10 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class JobType(Enum):
@@ -17,6 +17,7 @@ class JobType(Enum):
     PARSE_EMAIL = 'PARSE_EMAIL'
     CALENDAR_CREATE = 'CALENDAR_CREATE'
     CALENDAR_PATCH = 'CALENDAR_PATCH'
+    CALENDAR_REFRESH = 'CALENDAR_REFRESH'
 
 
 class JobMessage(BaseModel):
@@ -28,3 +29,10 @@ class JobMessage(BaseModel):
     user_id: UUID
     job_type: JobType
     schema_version: Literal['1.1']
+    request_id: Annotated[
+        str | None,
+        Field(
+            description='Correlates log lines across Node and Python',
+            pattern='^[A-Za-z0-9_-]{8,64}$',
+        ),
+    ] = None

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import type { Db } from '../../db/client.js';
+import { JOB_COLUMNS, toJobView } from '../../queue/jobs.js';
 import { matchesProfile } from '../records/profileMatch.js';
 import { RECORD_COLUMNS } from '../records/service.js';
 
@@ -22,9 +23,10 @@ export function sourcesRouter({ db }: { db: Db }): Router {
     const jobs = ids.length
       ? await db
           .selectFrom('processing_jobs')
-          .select(['source_id', 'status', 'attempts', 'last_error', 'created_at'])
+          .select([...JOB_COLUMNS])
           .where('user_id', '=', userId)
           .where('source_id', 'in', ids)
+          .where('record_id', 'is', null) // Calendar syncs belong to a record, not to the notice's own progress
           .orderBy('created_at', 'desc')
           .execute()
       : [];
@@ -51,7 +53,7 @@ export function sourcesRouter({ db }: { db: Db }): Router {
     }
 
     res.json({
-      sources: sources.map((s) => ({ ...s, job: latestJob.get(s.id as string) ?? null, records: recordCounts.get(s.id as string) ?? {} })),
+      sources: sources.map((s) => ({ ...s, job: latestJob.has(s.id as string) ? toJobView(latestJob.get(s.id as string)!) : null, records: recordCounts.get(s.id as string) ?? {} })),
     });
   });
 
@@ -100,19 +102,22 @@ export function sourcesRouter({ db }: { db: Db }): Router {
     const links = recordIds.length
       ? await db
           .selectFrom('calendar_links')
-          .select(['record_id', 'sync_status', 'last_error', 'last_synced_version'])
+          .select(['record_id', 'sync_status', 'last_error', 'last_synced_version', 'current_job_id'])
           .where('user_id', '=', userId)
           .where('record_id', 'in', recordIds)
           .execute()
       : [];
-    const linkOf = new Map(links.map((l) => [l.record_id as string, l]));
+    const jobRows = await db.selectFrom('processing_jobs').select([...JOB_COLUMNS]).where('user_id', '=', userId).where('source_id', '=', id.data).orderBy('created_at', 'desc').execute();
+    const jobOf = new Map(jobRows.map((j) => [j.id as string, toJobView(j)]));
+    const sourceJob = jobRows.find((j) => j.record_id === null);
+    const linkOf = new Map(links.map(({ current_job_id, ...l }) => [l.record_id as string, { ...l, job: jobOf.get(current_job_id as string) ?? null }]));
 
     // "Matches my profile" is computed NOW from the current profile (not frozen at extraction time), so
     // editing the profile or improving the matcher takes effect on existing records immediately.
     const profile = await db.selectFrom('profiles').select(['branch', 'section', 'semester']).where('user_id', '=', userId).executeTakeFirst();
 
     res.json({
-      source,
+      source: { ...source, job: sourceJob ? toJobView(sourceJob) : null },
       attachments,
       records: records.map((r) => ({
         ...r,

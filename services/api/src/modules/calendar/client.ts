@@ -5,7 +5,9 @@ import { CalendarApi, GoogleAuthError, type GoogleOAuth } from './google.js';
 export const GOOGLE_PROVIDER = 'google';
 export const tokenAad = (userId: string) => `${userId}:${GOOGLE_PROVIDER}`;
 
-export interface CalendarClient { api: CalendarApi; calendarId: string }
+/** What the sync needs from a calendar. The demo provides an in-memory one. */
+export type CalendarPort = Pick<CalendarApi, 'insertEvent' | 'getEvent' | 'patchEvent'>;
+export interface CalendarClient { api: CalendarPort; calendarId: string }
 export type CalendarClientFactory = (userId: string) => Promise<CalendarClient>;
 
 /**

@@ -1,7 +1,6 @@
 import json
 
 import httpx
-import pytest
 
 from app.document import MAX_TEXT_CHARS, page_from_text
 from app.providers.cloudflare import CloudflareProvider

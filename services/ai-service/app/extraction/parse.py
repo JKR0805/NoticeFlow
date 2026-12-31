@@ -82,7 +82,7 @@ def normalize_record(
     else:
         rec.pop("applies_to", None)
     # The model's own timestamps are advisory (used only to flag disagreement with the deterministic parse;
-    # CLAUDE.md invariant 6). Drop anything that is not valid ISO rather than fail the whole record.
+    # date-only values stay dates). Drop anything that is not valid ISO rather than fail the whole record.
     for key, parser in (
         ("start_at", datetime.fromisoformat), ("end_at", datetime.fromisoformat), ("due_at", datetime.fromisoformat),
         ("start_date", date.fromisoformat), ("end_date", date.fromisoformat), ("due_date", date.fromisoformat),

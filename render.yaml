@@ -1,0 +1,18 @@
+# The public demo on Render: one service, one URL. See docs/demo.md.
+services:
+  - type: web
+    name: noticeflow-demo
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./deploy/demo.Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    # CI starts each deploy after all checks pass, then waits for it. `checksPass` cannot be used together with that:
+    # Render would wait for the CI job that is waiting for Render.
+    autoDeployTrigger: "off"
+    numInstances: 1 # sessions and the simulated calendar live in memory
+    envVars:
+      - { key: DEMO_MODE, value: "true" }
+      - { key: TRUST_PROXY_HOPS, value: "1" }
+      - { key: DATABASE_URL, sync: false } # a separate demo database, never the private one

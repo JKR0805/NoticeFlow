@@ -1,0 +1,211 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A newer push replaces a running pull request check. Runs on main always finish: they deploy.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Keep in step with the db:* scripts in package.json. The CLI version decides the Postgres and PGMQ images.
+  SUPABASE_CLI_VERSION: 3.8.0
+  UV_VERSION: 0.11.28
+  # A local throwaway database; these are the Supabase CLI's published defaults, not secrets.
+  TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+
+jobs:
+  schemas:
+    name: Schema drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: pnpm }
+      - uses: astral-sh/setup-uv@v10.4.2
+        with: { version: "${{ env.UV_VERSION }}", enable-cache: true, cache-dependency-glob: services/ai-service/uv.lock }
+      - run: pnpm install --frozen-lockfile
+      - run: uv sync --frozen --directory services/ai-service
+      - name: Regenerate the TypeScript and Pydantic types
+        run: pnpm gen
+      - name: Fail if the committed types are out of date
+        run: |
+          git add --intent-to-add packages/schemas services/ai-service/app/schemas_generated
+          git diff --exit-code -- packages/schemas services/ai-service/app/schemas_generated \
+            || { echo "::error::Generated types do not match packages/schemas. Run 'pnpm gen' and commit the result."; exit 1; }
+
+  node:
+    name: Node and web
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm -r test # suites that need a database skip themselves here and run in the integration job
+      - name: Production build
+        run: pnpm --filter @noticeflow/web build
+        env: { CHECK_LEGAL: "1", VITE_SUPABASE_URL: "https://example.supabase.co", VITE_SUPABASE_ANON_KEY: ci, VITE_API_URL: "https://api.example.com" }
+
+  python:
+    name: Python worker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run: { working-directory: services/ai-service }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with: { version: "${{ env.UV_VERSION }}", enable-cache: true, cache-dependency-glob: services/ai-service/uv.lock }
+      - name: System library for OpenCV
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libgl1
+      - run: uv sync --frozen
+      - run: uv run --frozen ruff check . ../api/demo
+      - run: uv run --frozen mypy
+      - run: uv run --frozen pytest -q
+      - run: uv cache prune --ci
+
+  integration:
+    name: Database and queues
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env: { REQUIRE_TEST_DB: "1" } # a missing database fails the run instead of skipping the tests
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: pnpm }
+      - uses: astral-sh/setup-uv@v10.4.2
+        with: { version: "${{ env.UV_VERSION }}", enable-cache: true, cache-dependency-glob: services/ai-service/uv.lock }
+      - uses: supabase/setup-cli@v3
+        with: { version: "${{ env.SUPABASE_CLI_VERSION }}" }
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libgl1
+      - run: pnpm install --frozen-lockfile
+      - run: uv sync --frozen --directory services/ai-service
+      - name: Start Postgres and apply every migration to an empty database
+        run: supabase db start
+      - name: API tests (fake Google, Telegram and Meta)
+        run: pnpm --filter @noticeflow/api test
+      - name: Worker tests (as the restricted ai_worker role)
+        run: uv run --frozen --directory services/ai-service pytest -q
+
+  demo:
+    name: Demo end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: pnpm }
+      - uses: supabase/setup-cli@v3
+        with: { version: "${{ env.SUPABASE_CLI_VERSION }}" }
+      - uses: docker/setup-buildx-action@v4
+      - run: pnpm install --frozen-lockfile
+      - run: supabase db start
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/demo.Dockerfile
+          build-args: GIT_SHA=${{ github.sha }}
+          tags: noticeflow-demo
+          load: true
+          cache-from: type=gha,scope=demo
+          cache-to: type=gha,scope=demo,mode=max
+      - name: Start the demo
+        run: docker run -d --name demo --network host -e PORT=4100 -e DEMO_SESSIONS_PER_ADDRESS=1000 -e DATABASE_URL="$TEST_DATABASE_URL" noticeflow-demo
+      - run: node scripts/smoke.mjs http://127.0.0.1:4100 --sha ${{ github.sha }} --timeout 60
+      - run: pnpm --filter @noticeflow/web exec playwright install --with-deps chromium
+      - run: pnpm --filter @noticeflow/web test:e2e
+        env: { E2E_BASE_URL: "http://127.0.0.1:4100" }
+      - name: Stop on SIGTERM without being killed
+        run: |
+          docker stop --time 30 demo
+          test "$(docker inspect -f '{{.State.ExitCode}}' demo)" = 0
+      - if: failure()
+        run: docker logs demo
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: playwright-report, path: apps/web/playwright-report, retention-days: 7 }
+
+  images:
+    name: Image ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: api, file: services/api/Dockerfile }
+          - { name: worker, file: services/ai-service/Dockerfile }
+          - { name: web, file: apps/web/Dockerfile }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          build-args: GIT_SHA=${{ github.sha }}
+          push: false
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+
+  # The one check to require in branch protection: jobs can be added or renamed without touching the settings.
+  ci-ok:
+    name: CI passed
+    if: always()
+    needs: [schemas, node, python, integration, demo, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job must have succeeded
+        env: { RESULTS: "${{ join(needs.*.result, ' ') }}" }
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
+
+  deploy:
+    name: Deploy the demo
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: ci-ok
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency: { group: deploy-demo, cancel-in-progress: false }
+    env:
+      HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+      DEMO_DATABASE_URL: ${{ secrets.DEMO_DATABASE_URL }}
+      DEMO_URL: ${{ vars.DEMO_URL }}
+    steps:
+      - name: Is hosting set up?
+        id: cfg
+        run: |
+          if [ -n "$HOOK" ] && [ -n "$DEMO_DATABASE_URL" ] && [ -n "$DEMO_URL" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning::Not deployed: set the secrets RENDER_DEPLOY_HOOK_URL and DEMO_DATABASE_URL and the variable DEMO_URL (docs/demo.md)."; fi
+      - if: steps.cfg.outputs.ready
+        uses: actions/checkout@v7
+      - if: steps.cfg.outputs.ready
+        uses: supabase/setup-cli@v3
+        with: { version: "${{ env.SUPABASE_CLI_VERSION }}" }
+      - name: Migrate the demo database first (migrations only add)
+        if: steps.cfg.outputs.ready
+        run: supabase db push --yes --db-url "$DEMO_DATABASE_URL"
+      - name: Deploy this commit
+        if: steps.cfg.outputs.ready
+        run: curl -fsS --retry 3 -o /dev/null -X POST "${HOOK}&ref=${GITHUB_SHA}"
+      - name: Wait until this commit is live and ready
+        if: steps.cfg.outputs.ready
+        run: node scripts/smoke.mjs "$DEMO_URL" --sha "$GITHUB_SHA" --timeout 1200

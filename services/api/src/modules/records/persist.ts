@@ -14,7 +14,7 @@ interface Ctx {
 /**
  * Insert extraction output as DRAFT records plus field-level evidence. Called inside the same
  * transaction that marks the job done and removes the queue message, so a crash cannot leave a
- * half-persisted result. Extraction never creates anything but drafts (CLAUDE.md invariant 1).
+ * half-persisted result. Extraction never creates anything but drafts.
  *
  * Returns the number of records inserted (0 if this run was already persisted).
  */

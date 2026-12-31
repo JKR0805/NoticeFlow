@@ -26,6 +26,14 @@ if (!isLocalDatabase(configured)) {
 }
 export const TEST_DB_URL = configured;
 
+/**
+ * CI sets REQUIRE_TEST_DB=1: there, a missing database must fail the run, not skip every integration test and look green.
+ */
+export function requireDb(available: boolean): boolean {
+  if (!available && process.env.REQUIRE_TEST_DB === '1') throw new Error('REQUIRE_TEST_DB=1 but the test database is not reachable or not migrated');
+  return available;
+}
+
 /** True when the local database is up and has the given table (i.e. migrations are applied). */
 export async function testDbAvailable(table: string): Promise<boolean> {
   const { db, close } = createDb(TEST_DB_URL);

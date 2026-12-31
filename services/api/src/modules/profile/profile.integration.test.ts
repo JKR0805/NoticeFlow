@@ -5,7 +5,7 @@ import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../app.js';
 import { createDb } from '../../db/client.js';
-import { TEST_DB_URL } from '../../test/testDb.js';
+import { TEST_DB_URL, requireDb } from '../../test/testDb.js';
 import { matchesProfile } from '../records/profileMatch.js';
 
 const DB_URL = TEST_DB_URL;
@@ -15,7 +15,7 @@ async function probe() {
   const { db, close } = createDb(DB_URL);
   try { await sql`select 1 from profiles limit 1`.execute(db); return true; } catch { return false; } finally { await close().catch(() => undefined); }
 }
-const available = await probe();
+const available = requireDb(await probe());
 
 describe.skipIf(!available)('profile API (integration)', () => {
   const { db, close } = createDb(DB_URL);

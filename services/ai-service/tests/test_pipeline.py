@@ -43,7 +43,7 @@ def test_failure_message_roundtrips_through_schema():
 
 # ---- voice notes through the pipeline (fake database + fake Node, no network)
 
-from datetime import datetime, timezone  # noqa: E402
+from datetime import UTC, datetime  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
 from app.errors import PermanentFailure  # noqa: E402
@@ -73,7 +73,7 @@ class _Conn:
     def execute(self, sql, params=None):
         if "from attachments" in sql:
             return _Cur([(i,) for i in self._ids])
-        return _Cur([(datetime(2026, 12, 1, tzinfo=timezone.utc), None, self._body)])
+        return _Cur([(datetime(2026, 12, 1, tzinfo=UTC), None, self._body)])
 
 
 class _Node:

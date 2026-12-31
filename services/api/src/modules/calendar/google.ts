@@ -18,7 +18,7 @@ export const GOOGLE_ENDPOINTS: GoogleEndpoints = {
 /** The user's Google access is gone (revoked, expired refresh token, deleted client). Retrying cannot help. */
 export class GoogleAuthError extends Error {}
 /** Temporary trouble (network, 5xx, 429). Safe to retry later. */
-export class GoogleTransientError extends Error {}
+export class GoogleTransientError extends Error { readonly jobErrorCode = 'google_unavailable'; }
 /** The request was refused for a reason retrying will not change. */
 export class GoogleRequestError extends Error {
   constructor(public status: number, message: string) {
@@ -38,6 +38,7 @@ export interface GoogleEvent {
 }
 
 type Fetch = typeof fetch;
+const TIMEOUT_MS = 30_000; // a hung call must not block the queue consumer (or a shutdown) forever
 
 export interface GoogleAppConfig { clientId: string; clientSecret: string; redirectUri: string; scope: string }
 
@@ -60,6 +61,7 @@ export class GoogleOAuth {
       res = await this.http(this.ep.token, {
         method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ client_id: this.cfg.clientId, client_secret: this.cfg.clientSecret, ...params }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch {
       throw new GoogleTransientError('could not reach Google');
@@ -92,6 +94,7 @@ export class CalendarApi {
         method,
         headers: { Authorization: `Bearer ${this.accessToken}`, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...headers },
         body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch {
       throw new GoogleTransientError('could not reach Google Calendar'); // the request MAY have been applied: callers must reconcile

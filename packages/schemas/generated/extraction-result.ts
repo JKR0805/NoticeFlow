@@ -10,6 +10,14 @@ export interface ExtractionResultMessage {
   extraction_run_id?: string | null;
   status: "complete" | "failed" | "waiting_quota";
   error?: string | null;
+  /**
+   * Stable machine-readable reason, with status failed or waiting_quota
+   */
+  error_code?: string;
+  /**
+   * Copied from the job message
+   */
+  request_id?: string;
   retry_after_seconds?: number | null;
   schema_version: "1.1";
   records: NoticeRecordDraft[];

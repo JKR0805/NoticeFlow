@@ -3,7 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "packageManager": "pnpm@10.0.0",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev:api": "pnpm --filter @noticeflow/api dev",
     "dev:web": "pnpm --filter @noticeflow/web dev",
@@ -11,7 +13,17 @@
     "gen": "pnpm --filter @noticeflow/schemas gen && uv run --directory services/ai-service python ../../packages/schemas/scripts/gen_pydantic.py",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test && uv run --directory services/ai-service pytest",
-    "db:start": "npx supabase start",
-    "db:reset": "npx supabase db reset"
-  }
+    "db:start": "npx --yes supabase@3.8.0 start",
+    "db:reset": "npx --yes supabase@3.8.0 db reset",
+    "lint": "eslint . --max-warnings 0",
+    "lint:py": "uv run --directory services/ai-service ruff check . && uv run --directory services/ai-service mypy"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.1",
+    "typescript-eslint": "^8.79.0"
+  },
+  "type": "module"
 }

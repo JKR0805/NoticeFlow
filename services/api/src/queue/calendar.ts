@@ -8,19 +8,21 @@ import {
   EventNotFoundError, GoogleAuthError, GoogleRequestError, PreconditionFailedError, type GoogleEvent,
 } from '../modules/calendar/google.js';
 import { EVENT_COLUMNS } from '../modules/calendar/service.js';
-import { archiveMessage, deleteMessage, readMessages, setVisibility, type QueueMessage, type QueueName } from './client.js';
-import { backoffSeconds, decide, sleep } from './retry.js';
+import { archiveMessage, deleteMessage, readMessages, type QueueMessage, type QueueName } from './client.js';
+import { MAX_ATTEMPTS as LIMITS, failJob, processMessage, startAttempt, succeedJob } from './jobs.js';
+import { decide, sleep } from './retry.js';
 
-const MAX_ATTEMPTS = 5;
+const MAX_ATTEMPTS = LIMITS.calendar;
 const VISIBILITY_SECONDS = 120;
 
 const jobSchema = z.object({
   kind: z.enum(['create', 'patch', 'refresh']),
+  job_id: z.string().uuid().optional(), // absent on messages queued before jobs were tracked
   record_id: z.string().uuid(),
   user_id: z.string().uuid(),
   force: z.boolean().optional(),
 });
-type Job = z.infer<typeof jobSchema>;
+type Job = z.infer<typeof jobSchema> & { queue: QueueName; msgId: string };
 
 export interface CalendarDeps { db: Db; log: Logger; getCalendar: CalendarClientFactory; queue?: QueueName }
 
@@ -32,9 +34,13 @@ interface Outcome {
   etag?: string | null;
   last_synced_version?: number;
   eventId?: string;
+  code?: string; // why it failed, for the job row
 }
 
-/** One transaction: update the link AND record what happened (never any token or event body). */
+/**
+ * One transaction: update the link, record what happened (never any token or event body), finish the job, and remove
+ * the message. A failed job's message goes to the archive table, with a job_failures row pointing at it.
+ */
 async function settle(db: Db, job: Job, linkId: string, outcome: Outcome) {
   await db.transaction().execute(async (trx) => {
     const set: Record<string, unknown> = { sync_status: outcome.sync_status, last_error: outcome.last_error ?? null };
@@ -46,6 +52,13 @@ async function settle(db: Db, job: Job, linkId: string, outcome: Outcome) {
       status: outcome.sync_status === 'synced' ? 'ok' : outcome.sync_status,
       response: JSON.stringify({ event_id: outcome.eventId ?? null, etag: outcome.etag ?? null, error: outcome.last_error ?? null }),
     }).execute();
+    const failed = outcome.sync_status === 'failed';
+    if (job.job_id) {
+      const ref = { jobId: job.job_id, userId: job.user_id };
+      if (failed) await failJob(trx, ref, { code: outcome.code ?? 'calendar_rejected', message: outcome.last_error ?? 'Google Calendar sync failed.' }, job.queue, job.msgId);
+      else await succeedJob(trx, ref); // a conflict is a finished job: what happens next is the user's decision
+    }
+    await (failed ? archiveMessage : deleteMessage)(trx, job.queue, job.msgId);
   });
 }
 
@@ -113,16 +126,17 @@ async function run(deps: CalendarDeps, job: Job) {
 }
 
 /** Permanent problems fail the link at once with a readable reason; anything else is retried. */
-function permanentReason(err: unknown): string | null {
-  if (err instanceof GoogleAuthError) return REVOKED;
-  if (err instanceof NoDateError) return err.message;
-  if (err instanceof GoogleRequestError) return `Google Calendar refused the request (${err.status}).`;
+function permanentReason(err: unknown): { code: string; reason: string } | null {
+  if (err instanceof GoogleAuthError) return { code: 'google_auth', reason: REVOKED };
+  if (err instanceof NoDateError) return { code: 'no_date', reason: err.message };
+  if (err instanceof GoogleRequestError) return { code: 'google_rejected', reason: `Google Calendar refused the request (${err.status}).` };
   return null;
 }
 
-async function failLink(db: Db, job: Job, reason: string) {
+async function failLink(db: Db, job: Job, code: string, reason: string) {
   const link = await db.selectFrom('calendar_links').select('id').where('record_id', '=', job.record_id).where('user_id', '=', job.user_id).executeTakeFirst();
-  if (link) await settle(db, job, link.id as string, { sync_status: 'failed', last_error: reason });
+  if (link) await settle(db, job, link.id as string, { sync_status: 'failed', last_error: reason, code });
+  else await archiveMessage(db, job.queue, job.msgId);
 }
 
 export async function handleCalendarMessage(deps: CalendarDeps, msg: QueueMessage): Promise<void> {
@@ -134,42 +148,44 @@ export async function handleCalendarMessage(deps: CalendarDeps, msg: QueueMessag
     await archiveMessage(db, QUEUE, msg.msgId);
     return;
   }
-  const job = parsed.data;
+  const job: Job = { ...parsed.data, queue: QUEUE, msgId: msg.msgId };
+  // False = the job already ended (a duplicate or stale delivery): never let it change a settled outcome.
+  if (job.job_id && !(await startAttempt(db, { jobId: job.job_id, userId: job.user_id }, Math.min(msg.readCount, MAX_ATTEMPTS)))) {
+    return deleteMessage(db, QUEUE, msg.msgId);
+  }
 
   if (decide(msg.readCount, MAX_ATTEMPTS) === 'dead_letter') {
     log.error({ msgId: msg.msgId, recordId: job.record_id }, 'calendar job exceeded max attempts');
-    await failLink(db, job, 'Google Calendar could not be reached after several tries. Try again later.');
-    await archiveMessage(db, QUEUE, msg.msgId);
+    await failLink(db, job, 'google_unavailable', 'Google Calendar could not be reached after several tries. Try again later.');
     return;
   }
 
   try {
     await run(deps, job);
   } catch (err) {
-    const reason = permanentReason(err);
-    if (!reason) throw err; // transient/unknown: the consumer loop backs off and retries
-    log.warn({ recordId: job.record_id, kind: job.kind }, 'calendar job failed permanently');
-    await failLink(db, job, reason);
+    const permanent = permanentReason(err);
+    if (!permanent) throw err; // transient/unknown: the consumer loop backs off and retries
+    log.warn({ recordId: job.record_id, kind: job.kind, error_code: permanent.code }, 'calendar job failed permanently');
+    await failLink(db, job, permanent.code, permanent.reason);
   }
-  await deleteMessage(db, QUEUE, msg.msgId);
+  await deleteMessage(db, QUEUE, msg.msgId); // already gone when the job settled; this covers a record or link that no longer exists
 }
+
+/** One delivery including retry bookkeeping: what the consumer loop runs. */
+export const processCalendarMessage = (deps: CalendarDeps, msg: QueueMessage): Promise<void> =>
+  processMessage({ db: deps.db, log: deps.log, queue: deps.queue ?? 'calendar_actions', stage: 'calendar', maxAttempts: MAX_ATTEMPTS, handle: (m) => handleCalendarMessage(deps, m) }, msg);
 
 export async function runCalendarConsumer(deps: CalendarDeps, signal: AbortSignal, pollMs = 2000): Promise<void> {
   deps.log.info('calendar_actions consumer started');
   while (!signal.aborted) {
     let messages: QueueMessage[] = [];
     try {
-      messages = await readMessages(deps.db, deps.queue ?? 'calendar_actions', VISIBILITY_SECONDS, 5);
+      messages = await readMessages(deps.db, deps.queue ?? 'calendar_actions', VISIBILITY_SECONDS, 1); // one at a time: a shutdown never strands a batch
     } catch (err) {
       deps.log.error({ err }, 'failed to read calendar_actions');
     }
     for (const msg of messages) {
-      try {
-        await handleCalendarMessage(deps, msg);
-      } catch (err) {
-        deps.log.warn({ err: (err as Error).message, msgId: msg.msgId }, 'calendar job failed; will retry');
-        await setVisibility(deps.db, deps.queue ?? 'calendar_actions', msg.msgId, backoffSeconds(msg.readCount)).catch(() => undefined);
-      }
+      await processCalendarMessage(deps, msg);
     }
     if (messages.length === 0) await sleep(pollMs, signal);
   }

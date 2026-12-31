@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../../db/client.js';
-import { sendMessage, type QueueName } from '../../queue/client.js';
+import type { Transaction } from 'kysely';
+import type { QueueName } from '../../queue/client.js';
+import { enqueueJob } from '../../queue/jobs.js';
 import { HttpError } from '../records/service.js';
 import { NoDateError, buildEvent, eventIdForRecord } from './eventMapping.js';
 
 /**
- * Calendar approvals (plan §15, CLAUDE.md invariants 1 and 2).
+ * Calendar approvals (plan §15: explicit approval, separate from record approval).
  *
  * Adding a record to Calendar is a SEPARATE explicit approval from approving the record. Each request
  * below writes an `approvals` row (the audit trail) and enqueues the job in the SAME transaction, so a
@@ -22,7 +24,7 @@ export const EVENT_COLUMNS = [
   'start_at', 'start_date', 'end_at', 'end_date', 'due_at', 'due_date', 'is_all_day',
 ] as const;
 
-async function connectedCalendarId(db: Db, userId: string): Promise<string> {
+export async function connectedCalendarId(db: Db, userId: string): Promise<string> {
   const row = await db
     .selectFrom('integrations')
     .select('config')
@@ -37,12 +39,20 @@ async function connectedCalendarId(db: Db, userId: string): Promise<string> {
 
 export interface QueueOpt { queue?: QueueName }
 
+const JOB_TYPE = { create: 'CALENDAR_CREATE', patch: 'CALENDAR_PATCH', refresh: 'CALENDAR_REFRESH' } as const;
+
+/** Queue one Calendar job and make it the link's current job, in the caller's transaction. */
+async function queueCalendarJob(trx: Transaction<any>, queue: QueueName, sourceId: string, job: CalendarJob): Promise<void> {
+  const jobId = await enqueueJob(trx, { userId: job.user_id, sourceId, recordId: job.record_id, type: JOB_TYPE[job.kind], queue, message: { ...job, source_id: sourceId } }); // source_id: lets the logs follow the notice
+  await trx.updateTable('calendar_links').set({ current_job_id: jobId }).where('record_id', '=', job.record_id).where('user_id', '=', job.user_id).execute();
+}
+
 export async function requestCalendarCreate(db: Db, userId: string, recordIds: string[], opts: QueueOpt = {}): Promise<RequestResult> {
   const queue = opts.queue ?? 'calendar_actions';
   const unique = [...new Set(recordIds)];
   const calendarId = await connectedCalendarId(db, userId);
   return db.transaction().execute(async (trx) => {
-    const records = await trx.selectFrom('notice_records').select([...EVENT_COLUMNS]).where('user_id', '=', userId).where('id', 'in', unique).forUpdate().execute();
+    const records = await trx.selectFrom('notice_records').select([...EVENT_COLUMNS, 'source_id']).where('user_id', '=', userId).where('id', 'in', unique).forUpdate().execute();
     const links = await trx.selectFrom('calendar_links').select(['id', 'record_id', 'sync_status']).where('user_id', '=', userId).where('record_id', 'in', unique).forUpdate().execute();
     const byRecord = new Map(records.map((r) => [r.id as string, r]));
     const linkOf = new Map(links.map((l) => [l.record_id as string, l]));
@@ -74,7 +84,7 @@ export async function requestCalendarCreate(db: Db, userId: string, recordIds: s
         }).execute();
       }
       await trx.insertInto('approvals').values({ id: randomUUID(), user_id: userId, record_id: id, action: 'approve_calendar_create' }).execute();
-      await sendMessage(trx, queue, { kind: 'create', record_id: id, user_id: userId } satisfies CalendarJob);
+      await queueCalendarJob(trx, queue, r.source_id as string, { kind: 'create', record_id: id, user_id: userId });
       queued.push(id);
     }
     return { queued, skipped };
@@ -84,7 +94,7 @@ export async function requestCalendarCreate(db: Db, userId: string, recordIds: s
 export async function requestCalendarUpdate(db: Db, userId: string, recordId: string, opts: QueueOpt = {}): Promise<RequestResult> {
   const queue = opts.queue ?? 'calendar_actions';
   return db.transaction().execute(async (trx) => {
-    const r = await trx.selectFrom('notice_records').select(['id', 'status', 'version']).where('user_id', '=', userId).where('id', '=', recordId).forUpdate().executeTakeFirst();
+    const r = await trx.selectFrom('notice_records').select(['id', 'source_id', 'status', 'version']).where('user_id', '=', userId).where('id', '=', recordId).forUpdate().executeTakeFirst();
     if (!r) throw new HttpError(404, 'record not found');
     const link = await trx.selectFrom('calendar_links').select(['id', 'sync_status', 'last_synced_version']).where('user_id', '=', userId).where('record_id', '=', recordId).forUpdate().executeTakeFirst();
     const skip = (reason: string): RequestResult => ({ queued: [], skipped: [{ id: recordId, reason }] });
@@ -97,7 +107,7 @@ export async function requestCalendarUpdate(db: Db, userId: string, recordId: st
 
     await trx.updateTable('calendar_links').set({ sync_status: 'pending', last_error: null }).where('id', '=', link.id).where('user_id', '=', userId).execute();
     await trx.insertInto('approvals').values({ id: randomUUID(), user_id: userId, record_id: recordId, action: 'approve_calendar_update' }).execute();
-    await sendMessage(trx, queue, { kind: 'patch', record_id: recordId, user_id: userId } satisfies CalendarJob);
+    await queueCalendarJob(trx, queue, r.source_id as string, { kind: 'patch', record_id: recordId, user_id: userId });
     return { queued: [recordId], skipped: [] };
   });
 }
@@ -108,16 +118,20 @@ export type Resolution = 'overwrite_google' | 'keep_google';
 export async function resolveCalendarConflict(db: Db, userId: string, recordId: string, resolution: Resolution, opts: QueueOpt = {}): Promise<void> {
   const queue = opts.queue ?? 'calendar_actions';
   await db.transaction().execute(async (trx) => {
+    // Same lock order as every other Calendar path: the record first, then its link.
+    const record = await trx.selectFrom('notice_records').select('source_id').where('user_id', '=', userId).where('id', '=', recordId).forUpdate().executeTakeFirst();
+    if (!record) throw new HttpError(404, 'no calendar link for this record');
+    const sourceId = record.source_id as string;
     const link = await trx.selectFrom('calendar_links').select(['id', 'sync_status']).where('user_id', '=', userId).where('record_id', '=', recordId).forUpdate().executeTakeFirst();
     if (!link) throw new HttpError(404, 'no calendar link for this record');
     if (link.sync_status !== 'conflict') throw new HttpError(409, 'there is no conflict to resolve');
     await trx.updateTable('calendar_links').set({ sync_status: 'pending', last_error: null }).where('id', '=', link.id).where('user_id', '=', userId).execute();
     if (resolution === 'overwrite_google') {
       await trx.insertInto('approvals').values({ id: randomUUID(), user_id: userId, record_id: recordId, action: 'approve_calendar_update', note: 'overwrite the changes made in Google Calendar' }).execute();
-      await sendMessage(trx, queue, { kind: 'patch', record_id: recordId, user_id: userId, force: true } satisfies CalendarJob);
+      await queueCalendarJob(trx, queue, sourceId, { kind: 'patch', record_id: recordId, user_id: userId, force: true });
     } else {
       // Keep Google's version: do not write to Google at all, just re-read its current state (and etag).
-      await sendMessage(trx, queue, { kind: 'refresh', record_id: recordId, user_id: userId } satisfies CalendarJob);
+      await queueCalendarJob(trx, queue, sourceId, { kind: 'refresh', record_id: recordId, user_id: userId });
     }
   });
 }

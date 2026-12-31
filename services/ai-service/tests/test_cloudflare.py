@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from app.errors import ModelOutputError, PermanentFailure, ProviderError
+from app.errors import PermanentFailure, ProviderError
 from app.providers.base import PageInput, QuotaExhausted
 from app.providers.cloudflare import CloudflareProvider
 

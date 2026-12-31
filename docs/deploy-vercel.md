@@ -84,6 +84,8 @@ cannot reach it, and browsers restrict a public HTTPS page calling a local addre
    ```
 
    (`npx supabase link` + `npx supabase db push` also works if you prefer the CLI.)
+   When updating an existing project, apply only the files that are new, before restarting the worker and then the API
+   ([why this order](monitoring.md)).
 4. **Worker role password:** `alter role ai_worker login password '<random>';` then
    `WORKER_DATABASE_URL=postgresql://ai_worker.<project-ref>:<random>@<pooler-host>:5432/postgres`.
 5. **Storage:** create a **private** bucket named `sources` (20 MB limit; PDF, PNG, JPEG, WEBP).

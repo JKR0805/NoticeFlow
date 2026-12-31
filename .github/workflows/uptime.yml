@@ -1,0 +1,21 @@
+name: Uptime
+
+# A free outside check of the public demo. GitHub e-mails the repository owner when a run fails. Scheduled runs can start
+# late, and GitHub switches them off after 60 days without a commit, so docs/monitoring.md also describes UptimeRobot.
+on:
+  schedule:
+    - cron: "17,47 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  health:
+    if: vars.DEMO_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: GET /health
+        env: { DEMO_URL: "${{ vars.DEMO_URL }}" }
+        # Free hosting sleeps when idle, so the first request may take about a minute.
+        run: curl -fsS --max-time 90 --retry 2 --retry-all-errors "${DEMO_URL%/}/health"

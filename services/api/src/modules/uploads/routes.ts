@@ -5,7 +5,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { sniffFileType } from '../../files/sniff.js';
-import { sendMessage } from '../../queue/client.js';
+import { withContext } from '../../context.js';
+import { logger } from '../../logger.js';
+import { enqueueJob } from '../../queue/jobs.js';
 import type { ObjectStore } from '../../storage.js';
 
 interface Deps {
@@ -28,7 +30,8 @@ export function uploadsRouter({ cfg, db, store }: Deps): Router {
   });
 
   // POST /api/uploads  (multipart, field "file")
-  router.post('/', upload.single('file'), async (req, res) => {
+  router.post('/', upload.single('file'), (req, res) => withContext({ request_id: res.locals.requestId }, async () => { // multer drops the async context
+    const started = Date.now();
     const userId = res.locals.userId as string;
     const file = req.file;
     if (!file) return void res.status(400).json({ error: 'file field is required' });
@@ -75,18 +78,10 @@ export function uploadsRouter({ cfg, db, store }: Deps): Router {
             sha256,
           })
           .execute();
-        await trx
-          .insertInto('processing_jobs')
-          .values({ id: jobId, user_id: userId, source_id: sourceId, job_type: 'PROCESS_SOURCE', status: 'queued' })
-          .execute();
-        const msgId = await sendMessage(trx, 'process_source', {
-          job_id: jobId,
-          source_id: sourceId,
-          user_id: userId,
-          job_type: 'PROCESS_SOURCE',
-          schema_version: '1.1',
+        await enqueueJob(trx, {
+          id: jobId, userId, sourceId, type: 'PROCESS_SOURCE', queue: 'process_source',
+          message: { source_id: sourceId, user_id: userId, job_type: 'PROCESS_SOURCE', schema_version: '1.1' },
         });
-        await trx.updateTable('processing_jobs').set({ queue_msg_id: msgId }).where('id', '=', jobId).where('user_id', '=', userId).execute();
       });
     } catch (err) {
       // Don't leave an orphaned object behind if the DB work failed.
@@ -94,8 +89,9 @@ export function uploadsRouter({ cfg, db, store }: Deps): Router {
       throw err;
     }
 
+    logger.info({ stage: 'upload', notice_id: sourceId, job_id: jobId, duration_ms: Date.now() - started, outcome: 'ok', bytes: file.size }, 'upload stored and queued');
     res.status(201).json({ source_id: sourceId, job_id: jobId, attachment_id: attachmentId });
-  });
+  }));
 
   return router;
 }

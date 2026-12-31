@@ -43,7 +43,7 @@ export async function handleOutMessage(d: OutDeps, msgId: string, raw: unknown):
 export async function runTelegramOutConsumer(d: OutDeps, signal: AbortSignal, pollMs = 2000, pauseMs = 1100): Promise<void> {
   while (!signal.aborted) {
     try {
-      const batch = await readMessages(d.db, d.queue ?? 'telegram_out', 30, 5);
+      const batch = await readMessages(d.db, d.queue ?? 'telegram_out', 30, 1);
       for (const m of batch) {
         await handleOutMessage(d, m.msgId, m.message);
         await sleep(pauseMs, signal);

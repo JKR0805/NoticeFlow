@@ -9,7 +9,7 @@ import pino from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../app.js';
 import { createDb } from '../../db/client.js';
-import { TEST_DB_URL } from '../../test/testDb.js';
+import { TEST_DB_URL, requireDb } from '../../test/testDb.js';
 import { handleIngestMessage, type IngestDeps } from '../../queue/ingest.js';
 import { createResultValidator, handleResultMessage } from '../../queue/results.js';
 import { readVisible } from '../../test/queueHelpers.js';
@@ -31,7 +31,7 @@ async function probe() {
   const { db, close } = createDb(DB_URL);
   try { await sql`select 1 from integrations limit 1`.execute(db); return true; } catch { return false; } finally { await close().catch(() => undefined); }
 }
-const available = await probe();
+const available = requireDb(await probe());
 
 const queues = { ingest: 'ingest_tg_test', processSource: 'process_source_tg_test' } as const;
 const OUT = 'telegram_out_test' as const;

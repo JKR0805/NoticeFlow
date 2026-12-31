@@ -9,10 +9,11 @@ import type { GraphClient } from '../modules/whatsapp/graph.js';
 import type { TelegramClient } from '../modules/telegram/client.js';
 import { queueOutcomeCard } from '../modules/telegram/notify.js';
 import type { ObjectStore } from '../storage.js';
-import { archiveMessage, deleteMessage, readMessages, sendMessage, setVisibility, type QueueMessage, type QueueName } from './client.js';
-import { backoffSeconds, decide, sleep } from './retry.js';
+import { archiveMessage, deleteMessage, readMessages, type QueueMessage, type QueueName } from './client.js';
+import { MAX_ATTEMPTS as LIMITS, enqueueJob, failJob, processMessage, startAttempt, succeedJob } from './jobs.js';
+import { decide, sleep } from './retry.js';
 
-const MAX_ATTEMPTS = 5;
+const MAX_ATTEMPTS = LIMITS.ingest;
 const VISIBILITY_SECONDS = 120;
 
 const jobSchema = z.object({
@@ -48,12 +49,18 @@ async function fetchBytes(deps: IngestDeps, job: Job): Promise<{ bytes: Buffer; 
   return { bytes: await deps.graph.download(meta.url, deps.maxBytes), sha256: meta.sha256 };
 }
 
-type Final = { source: 'failed' | 'unsupported' | 'duplicate'; job: 'failed' | 'succeeded'; detail: string };
+type Final = { source: 'failed' | 'unsupported' | 'duplicate'; detail: string; failure?: { code: string; queue: QueueName; msgId: string } };
 
 async function finish(db: Db, job: Job, f: Final, telegramQueue: QueueName = 'telegram_out') {
   await db.transaction().execute(async (trx) => {
     await trx.updateTable('source_items').set({ status: f.source, status_detail: f.detail }).where('id', '=', job.source_id).where('user_id', '=', job.user_id).execute();
-    await trx.updateTable('processing_jobs').set({ status: f.job, last_error: f.job === 'failed' ? f.detail : null, finished_at: new Date() }).where('id', '=', job.job_id).where('user_id', '=', job.user_id).execute();
+    const ref = { jobId: job.job_id, userId: job.user_id };
+    if (f.failure) {
+      await failJob(trx, ref, { code: f.failure.code, message: f.detail }, f.failure.queue, f.failure.msgId);
+      await archiveMessage(trx, f.failure.queue, f.failure.msgId);
+    } else {
+      await succeedJob(trx, ref);
+    }
     await queueOutcomeCard(trx, telegramQueue, job.user_id, job.source_id); // the bot must not go silent after "Got it, reading…"
   });
 }
@@ -75,14 +82,13 @@ async function run(deps: IngestDeps, job: Job): Promise<void> {
   if (reported && reported !== sha256) throw new TransientMediaError('the downloaded file did not match its checksum');
 
   const detected = sniffFileType(bytes); // identify by content, never by what the sender claimed
-  if (!detected) return finish(db, job, { source: 'unsupported', job: 'succeeded', detail: 'unsupported file type (PDF, PNG, JPEG, WEBP or a voice note only)' }, deps.telegramQueue);
+  if (!detected) return finish(db, job, { source: 'unsupported', detail: 'unsupported file type (PDF, PNG, JPEG, WEBP or a voice note only)' }, deps.telegramQueue);
 
   const existing = await db.selectFrom('attachments').select('source_id').where('user_id', '=', job.user_id).where('sha256', '=', sha256).executeTakeFirst();
-  if (existing) return finish(db, job, { source: 'duplicate', job: 'succeeded', detail: 'this exact file was already received' }, deps.telegramQueue);
+  if (existing) return finish(db, job, { source: 'duplicate', detail: 'this exact file was already received' }, deps.telegramQueue);
 
   const path = `${job.user_id}/${job.source_id}/${sha256.slice(0, 16)}.${detected.ext}`;
   await store.put(path, bytes, detected.mime);
-  const processJobId = randomUUID();
   try {
     await db.transaction().execute(async (trx) => {
       await trx.insertInto('attachments').values({
@@ -90,12 +96,11 @@ async function run(deps: IngestDeps, job: Job): Promise<void> {
         mime_type: detected.mime, detected_type: detected.ext, file_size: bytes.length, sha256,
       }).execute();
       await trx.updateTable('source_items').set({ status: 'queued', status_detail: null, content_hash: sha256 }).where('id', '=', job.source_id).where('user_id', '=', job.user_id).execute();
-      await trx.updateTable('processing_jobs').set({ status: 'succeeded', finished_at: new Date() }).where('id', '=', job.job_id).where('user_id', '=', job.user_id).execute();
-      await trx.insertInto('processing_jobs').values({ id: processJobId, user_id: job.user_id, source_id: job.source_id, job_type: 'PROCESS_SOURCE', status: 'queued' }).execute();
-      const msgId = await sendMessage(trx, queues.processSource, {
-        job_id: processJobId, source_id: job.source_id, user_id: job.user_id, job_type: 'PROCESS_SOURCE', schema_version: '1.1',
+      await succeedJob(trx, { jobId: job.job_id, userId: job.user_id });
+      await enqueueJob(trx, {
+        userId: job.user_id, sourceId: job.source_id, type: 'PROCESS_SOURCE', queue: queues.processSource,
+        message: { source_id: job.source_id, user_id: job.user_id, job_type: 'PROCESS_SOURCE', schema_version: '1.1' },
       });
-      await trx.updateTable('processing_jobs').set({ queue_msg_id: msgId }).where('id', '=', processJobId).where('user_id', '=', job.user_id).execute();
     });
   } catch (err) {
     await store.remove([path]).catch(() => undefined); // do not leave an orphaned object behind
@@ -114,9 +119,11 @@ export async function handleIngestMessage(deps: IngestDeps, msg: QueueMessage): 
   }
   const job = parsed.data;
 
+  // False = the job already ended (a duplicate or stale delivery): never let it change a settled outcome.
+  if (!(await startAttempt(db, { jobId: job.job_id, userId: job.user_id }, Math.min(msg.readCount, MAX_ATTEMPTS)))) return deleteMessage(db, queue, msg.msgId);
+
   if (decide(msg.readCount, MAX_ATTEMPTS) === 'dead_letter') {
-    await finish(db, job, { source: 'failed', job: 'failed', detail: `Could not download the file from ${LABEL[job.kind]} after several tries.` }, deps.telegramQueue);
-    await archiveMessage(db, queue, msg.msgId);
+    await finish(db, job, { source: 'failed', detail: `Could not download the file from ${LABEL[job.kind]} after several tries.`, failure: { code: 'download_failed', queue, msgId: msg.msgId } }, deps.telegramQueue);
     return;
   }
 
@@ -124,8 +131,9 @@ export async function handleIngestMessage(deps: IngestDeps, msg: QueueMessage): 
     await run(deps, job);
   } catch (err) {
     if (err instanceof PermanentMediaError) {
-      log.warn({ jobId: job.job_id }, 'whatsapp media job failed permanently');
-      await finish(db, job, { source: 'failed', job: 'failed', detail: `Could not get the file from ${LABEL[job.kind]}: ${err.message}.` }, deps.telegramQueue);
+      log.warn({ error_code: err.jobErrorCode }, 'media job failed permanently');
+      await finish(db, job, { source: 'failed', detail: `Could not get the file from ${LABEL[job.kind]}: ${err.message}.`, failure: { code: err.jobErrorCode, queue, msgId: msg.msgId } }, deps.telegramQueue);
+      return; // archived together with the failure
     } else {
       throw err; // transient: the consumer loop backs off and retries
     }
@@ -133,23 +141,22 @@ export async function handleIngestMessage(deps: IngestDeps, msg: QueueMessage): 
   await deleteMessage(db, queue, msg.msgId);
 }
 
+/** One delivery including retry bookkeeping: what the consumer loop runs. */
+export const processIngestMessage = (deps: IngestDeps, msg: QueueMessage): Promise<void> =>
+  processMessage({ db: deps.db, log: deps.log, queue: (deps.queues ?? DEFAULT_QUEUES).ingest, stage: 'media_fetch', maxAttempts: MAX_ATTEMPTS, handle: (m) => handleIngestMessage(deps, m) }, msg);
+
 export async function runIngestConsumer(deps: IngestDeps, signal: AbortSignal, pollMs = 2000): Promise<void> {
   const queue = (deps.queues ?? DEFAULT_QUEUES).ingest;
   deps.log.info('ingest consumer started');
   while (!signal.aborted) {
     let messages: QueueMessage[] = [];
     try {
-      messages = await readMessages(deps.db, queue, VISIBILITY_SECONDS, 5);
+      messages = await readMessages(deps.db, queue, VISIBILITY_SECONDS, 1); // one at a time: a shutdown never strands a batch
     } catch (err) {
       deps.log.error({ err }, 'failed to read ingest queue');
     }
     for (const msg of messages) {
-      try {
-        await handleIngestMessage(deps, msg);
-      } catch (err) {
-        deps.log.warn({ err: (err as Error).message, msgId: msg.msgId }, 'ingest job failed; will retry');
-        await setVisibility(deps.db, queue, msg.msgId, backoffSeconds(msg.readCount)).catch(() => undefined);
-      }
+      await processIngestMessage(deps, msg);
     }
     if (messages.length === 0) await sleep(pollMs, signal);
   }

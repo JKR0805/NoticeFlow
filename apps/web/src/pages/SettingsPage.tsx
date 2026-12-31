@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { apiBaseUrl, getProfile, saveAllowlist, saveProfile, startTelegramPairing, telegramStatus, unpairTelegram, whatsappStatus } from '../lib/api';
+import { DEMO } from '../lib/demo';
 import { EMPTY_FORM, formFromProfile, sameProfile, toPayload, type ProfileForm } from '../lib/profileForm';
 
 function ProfileSection() {
@@ -226,8 +227,7 @@ export function SettingsPage() {
     <main>
       <h1>Settings</h1>
       <ProfileSection />
-      <TelegramSection />
-      <WhatsappSection />
+      {!DEMO && <><TelegramSection /><WhatsappSection /></>}
     </main>
   );
 }

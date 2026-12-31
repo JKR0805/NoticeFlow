@@ -1,8 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Session } from '@supabase/supabase-js';
 import { useEffect, useState, type FormEvent } from 'react';
-import { connectGoogle, disconnectGoogle, googleStatus, listSources, uploadFile } from './lib/api';
-import { hrefFor, useRoute } from './lib/route';
+import { DemoBanner, DemoCalendarPanel, DemoSamples } from './components/Demo';
+import { OpsStatus } from './components/OpsStatus';
+import { RetryButton } from './components/RetryButton';
+import { connectGoogle, disconnectGoogle, googleStatus, listFailedJobs, listSources, uploadFile } from './lib/api';
+import { DEMO } from './lib/demo';
+import { canRetry, jobBadge, jobLabel, noticeBadge } from './lib/jobs';
+import { hrefFor, useRoute, type Route } from './lib/route';
 import { supabase } from './lib/supabase';
 import { ReviewPage } from './pages/ReviewPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -57,15 +62,15 @@ function Landing() {
 }
 
 /** Top navigation for signed-in users. */
-function AppBar({ current }: { current: 'inbox' | 'settings' | 'source' }) {
+function AppBar({ current }: { current: Route['name'] }) {
   return (
     <header className="appbar">
       <nav aria-label="Main">
-        <a href="#/" aria-current={current === 'inbox' || current === 'source' ? 'page' : undefined}>Inbox</a>
+        <a href="#/" aria-current={current !== 'settings' ? 'page' : undefined}>Inbox</a>
         <a href="#/settings" aria-current={current === 'settings' ? 'page' : undefined}>Settings</a>
       </nav>
       <span className="brand">NoticeFlow</span>
-      <button type="button" onClick={() => void supabase.auth.signOut()}>Sign out</button>
+      {!DEMO && <button type="button" onClick={() => void supabase.auth.signOut()}>Sign out</button>}
     </header>
   );
 }
@@ -147,23 +152,34 @@ function GooglePanel() {
   );
 }
 
-const STATUS_LABEL: Record<string, { text: string; tone: 'ok' | 'busy' | 'bad' | 'muted' }> = {
-  extracted: { text: 'Ready', tone: 'ok' },
-  duplicate: { text: 'Duplicate', tone: 'muted' },
-  received: { text: 'Received', tone: 'busy' },
-  fetching: { text: 'Fetching', tone: 'busy' },
-  queued: { text: 'Queued', tone: 'busy' },
-  processing: { text: 'Processing', tone: 'busy' },
-  failed: { text: 'Failed', tone: 'bad' },
-  quarantined: { text: 'Quarantined', tone: 'bad' },
-  unsupported: { text: 'Unsupported', tone: 'bad' },
-};
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-function Inbox() {
+/** Every job that stopped for good, calendar syncs included, with the reason and a way to run it again. */
+function FailedJobs() {
+  const failed = useQuery({ queryKey: ['failed-jobs'], queryFn: listFailedJobs, refetchInterval: 5000 });
+  if (failed.isLoading) return <p className="muted">Loading…</p>;
+  if (failed.isError) return <p role="alert" className="error">{failed.error.message}</p>;
+  if (failed.data!.length === 0) return <p className="muted empty">Nothing needs a retry.</p>;
+  return (
+    <ul className="sources" aria-label="Failed jobs">
+      {failed.data!.map((j) => (
+        <li key={j.id} className="source">
+          <a className="source-name" href={hrefFor({ name: 'source', id: j.source_id })}>{j.title ?? 'Notice'}</a>
+          <span className="chip tone-bad">{jobBadge(j)?.text}</span>
+          <span className="source-review"><RetryButton job={j} /></span>
+          <time className="source-time muted small" dateTime={j.updated_at}>{when(j.updated_at)}</time>
+          <p className="source-detail small error">{jobLabel(j.job_type)}: {j.last_error_message ?? 'unknown error'} ({j.attempt_count} of {j.max_attempts} tries used)</p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Inbox({ failedOnly }: { failedOnly: boolean }) {
   const qc = useQueryClient();
   const [message, setMessage] = useState<string | null>(null);
   const sources = useQuery({ queryKey: ['sources'], queryFn: listSources, refetchInterval: 3000 });
+  const failed = useQuery({ queryKey: ['failed-jobs'], queryFn: listFailedJobs, refetchInterval: 5000 });
 
   async function onFile(file: File | undefined) {
     if (!file) return;
@@ -181,41 +197,75 @@ function Inbox() {
     <main>
       <h1>Inbox</h1>
 
-      <GooglePanel />
-
-      <label className="dropzone">
-        <span className="dz-title">Upload a notice</span>
-        <span className="muted small">PDF, PNG, JPEG or WEBP, up to 20 MB</span>
-        <input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" onChange={(e) => void onFile(e.target.files?.[0])} />
-      </label>
+      {DEMO ? <><DemoCalendarPanel /><DemoSamples onMessage={setMessage} /></> : (
+        <>
+          <GooglePanel />
+          <label className="dropzone">
+            <span className="dz-title">Upload a notice</span>
+            <span className="muted small">PDF, PNG, JPEG or WEBP, up to 20 MB</span>
+            <input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" onChange={(e) => void onFile(e.target.files?.[0])} />
+          </label>
+        </>
+      )}
       {message && <p role="status" className="note small">{message}</p>}
       {sources.isError && <p role="alert" className="error">{(sources.error as Error).message}</p>}
 
-      <h2 className="section-title">Notices</h2>
+      <div className="topbar">
+        <h2 className="section-title">Notices</h2>
+        <nav className="filters" aria-label="Filter notices">
+          <a href="#/" aria-current={failedOnly ? undefined : 'page'}>All</a>
+          <a href="#/failed" aria-current={failedOnly ? 'page' : undefined}>Failed / Needs Retry{failed.data?.length ? ` (${failed.data.length})` : ''}</a>
+        </nav>
+      </div>
+      {failedOnly ? <FailedJobs /> : <>
       {sources.data?.length === 0 && <p className="muted empty">Nothing here yet. Upload a notice to get started.</p>}
       <ul className="sources" aria-label="Notices">
         {(sources.data ?? []).map((s) => {
           const drafts = s.records.draft ?? 0;
           const total = Object.values(s.records).reduce((a, b) => a + (b ?? 0), 0);
-          const st = STATUS_LABEL[s.status] ?? { text: s.status, tone: 'busy' as const };
+          const st = noticeBadge(s.status, s.job);
+          const reason = s.job?.last_error_message ?? s.status_detail;
           return (
             <li key={s.id} className="source">
               <a className="source-name" href={hrefFor({ name: 'source', id: s.id })} title={s.subject ?? s.source_type}>{s.subject ?? s.source_type}</a>
               <span className={`chip tone-${st.tone}`}>{st.text}</span>
               <span className="source-review">
-                {drafts > 0 ? <strong className="badge">{drafts} to review</strong> : total > 0 ? <span className="muted small">All reviewed</span> : null}
+                {canRetry(s.job) ? <RetryButton job={s.job} /> : drafts > 0 ? <strong className="badge">{drafts} to review</strong> : total > 0 ? <span className="muted small">All reviewed</span> : null}
               </span>
               <time className="source-time muted small" dateTime={s.created_at}>{when(s.created_at)}</time>
-              {s.status_detail && <p className={`source-detail small ${st.tone === 'bad' ? 'error' : 'muted'}`}>{s.status_detail}</p>}
+              {reason && <p className={`source-detail small ${st.tone === 'bad' ? 'error' : 'muted'}`}>{reason}</p>}
             </li>
           );
         })}
       </ul>
+      </>}
     </main>
   );
 }
 
 export default function App() {
+  return DEMO ? <DemoApp /> : <PrivateApp />;
+}
+
+function Pages({ route }: { route: Route }) {
+  if (route.name === 'source') return <ReviewPage key={route.id} id={route.id} />;
+  return route.name === 'settings' ? <SettingsPage /> : <Inbox failedOnly={route.name === 'failed'} />;
+}
+
+function DemoApp() {
+  const route = useRoute();
+  return (
+    <>
+      <DemoBanner />
+      <AppBar current={route.name} />
+      <OpsStatus />
+      <Pages route={route} />
+      <Footer />
+    </>
+  );
+}
+
+function PrivateApp() {
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
   const route = useRoute();
@@ -229,8 +279,7 @@ export default function App() {
   if (!ready) return null;
   return (
     <>
-      {session && <AppBar current={route.name} />}
-      {!session ? <Landing /> : route.name === 'source' ? <ReviewPage id={route.id} /> : route.name === 'settings' ? <SettingsPage /> : <Inbox />}
+      {session ? <><AppBar current={route.name} /><OpsStatus /><Pages route={route} /></> : <Landing />}
       <Footer />
     </>
   );
