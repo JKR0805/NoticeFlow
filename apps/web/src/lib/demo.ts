@@ -1,6 +1,9 @@
 /** True in the public demo build: no sign-in, seeded data, simulated Calendar. Fixed at build time. */
 export const DEMO = import.meta.env.VITE_DEMO_MODE === 'true';
 
+/** Where the public demo runs; the private site's home page links to it. */
+export const DEMO_URL = (import.meta.env.VITE_DEMO_URL as string | undefined) || 'https://noticeflow-demo.onrender.com';
+
 export const DEMO_BANNER = 'Interactive Demo Mode: pre-seeded notices, simulated Calendar sync, resets automatically';
 
 const KEY = 'noticeflow-demo-session';

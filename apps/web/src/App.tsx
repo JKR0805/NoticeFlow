@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Session } from '@supabase/supabase-js';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { DemoBanner, DemoCalendarPanel, DemoSamples } from './components/Demo';
 import { OpsStatus } from './components/OpsStatus';
 import { RetryButton } from './components/RetryButton';
@@ -10,63 +10,9 @@ import { DEMO } from './lib/demo';
 import { canRetry, jobBadge, jobLabel, noticeBadge } from './lib/jobs';
 import { hrefFor, useRoute, type Route } from './lib/route';
 import { supabase } from './lib/supabase';
+import { LandingPage } from './pages/LandingPage';
 import { ReviewPage } from './pages/ReviewPage';
 import { SettingsPage } from './pages/SettingsPage';
-
-function SignIn() {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setBusy(true);
-    try {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) setError(error.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form onSubmit={submit} className="card signin" aria-label="Sign in">
-      <h2>Sign in</h2>
-      <label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="username" /></label>
-      <label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" /></label>
-      {error && <p role="alert" className="error">{error}</p>}
-      <button type="submit" className="primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-    </form>
-  );
-}
-
-/** Public home page: what NoticeFlow is and how it uses Google data, with links to the policies. */
-function Landing() {
-  return (
-    <main className="landing">
-      <section className="hero">
-        <h1>NoticeFlow</h1>
-        <p className="lead">
-          Turn the notices you receive (exam timetables, assignments, course emails, internship posters) into records you
-          review, then into a calendar you can trust.
-        </p>
-        <ul className="points">
-          <li><strong>Upload a notice.</strong> NoticeFlow reads it and proposes dates, subjects and deadlines.</li>
-          <li><strong>You stay in control.</strong> Check each record against the original, edit it or reject it.</li>
-          <li><strong>Nothing is added automatically.</strong> A record reaches your calendar only after you approve it, one by one.</li>
-          <li>
-            <strong>Your calendar stays yours.</strong> With the Google Calendar permission, NoticeFlow creates its own
-            "NoticeFlow" calendar and cannot read or change your other calendars.
-          </li>
-        </ul>
-        <p className="muted small">NoticeFlow is a private tool; sign-ups are not open.</p>
-      </section>
-      <SignIn />
-    </main>
-  );
-}
 
 /** Top navigation for signed-in users. */
 function AppBar({ current }: { current: Route['name'] }) {
@@ -294,7 +240,7 @@ function PrivateApp() {
   if (!ready) return null;
   return (
     <>
-      {session ? <><AppBar current={route.name} /><OpsStatus /><Pages route={route} /></> : <Landing />}
+      {session ? <><AppBar current={route.name} /><OpsStatus /><Pages route={route} /></> : <LandingPage />}
       <Footer />
     </>
   );
